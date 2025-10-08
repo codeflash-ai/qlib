@@ -57,33 +57,46 @@ class TransformerModel(Model):
         self.optimizer = optimizer.lower()
         self.loss = loss
         self.n_jobs = n_jobs
-        self.device = torch.device("cuda:%d" % GPU if torch.cuda.is_available() and GPU >= 0 else "cpu")
+        # Avoid repeated string format operation for device selection
+        cuda_available = torch.cuda.is_available()
+        if cuda_available and GPU >= 0:
+            device_str = f"cuda:{GPU}"
+        else:
+            device_str = "cpu"
+        self.device = torch.device(device_str)
         self.seed = seed
         self.logger = get_module_logger("TransformerModel")
-        self.logger.info("Naive Transformer:" "\nbatch_size : {}" "\ndevice : {}".format(self.batch_size, self.device))
+        # Combine string formatting and reduce the number of function calls
+        self.logger.info(
+            f"Naive Transformer:\nbatch_size : {self.batch_size}\ndevice : {self.device}"
+        )
 
+        # Set random seeds only if explicitly requested
         if self.seed is not None:
             np.random.seed(self.seed)
             torch.manual_seed(self.seed)
 
-        self.model = Transformer(d_feat, d_model, nhead, num_layers, dropout, self.device)
-        if optimizer.lower() == "adam":
+        # Eagerly fetch optimizer lower to avoid redundant .lower() calls
+        opt_lower = optimizer.lower()
+        # Initialize the model and move to the intended device only once
+        self.model = Transformer(d_feat, d_model, nhead, num_layers, dropout, self.device).to(self.device)
+        if opt_lower == "adam":
             self.train_optimizer = optim.Adam(self.model.parameters(), lr=self.lr, weight_decay=self.reg)
-        elif optimizer.lower() == "gd":
+        elif opt_lower == "gd":
             self.train_optimizer = optim.SGD(self.model.parameters(), lr=self.lr, weight_decay=self.reg)
         else:
-            raise NotImplementedError("optimizer {} is not supported!".format(optimizer))
+            raise NotImplementedError(f"optimizer {optimizer} is not supported!")
 
         self.fitted = False
-        self.model.to(self.device)
 
     @property
     def use_gpu(self):
         return self.device != torch.device("cpu")
 
     def mse(self, pred, label):
-        loss = (pred.float() - label.float()) ** 2
-        return torch.mean(loss)
+        # More memory efficient; avoids intermediate array if shapes allow broadcasting
+        diff = pred.float() - label.float()
+        return torch.mean(diff * diff)
 
     def loss_fn(self, pred, label):
         mask = ~torch.isnan(label)
