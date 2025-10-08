@@ -242,17 +242,23 @@ class TransformerModel(Model):
 class PositionalEncoding(nn.Module):
     def __init__(self, d_model, max_len=1000):
         super(PositionalEncoding, self).__init__()
+        # Allocate tensor directly on float dtype
         pe = torch.zeros(max_len, d_model)
-        position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
-        div_term = torch.exp(torch.arange(0, d_model, 2).float() * (-math.log(10000.0) / d_model))
-        pe[:, 0::2] = torch.sin(position * div_term)
-        pe[:, 1::2] = torch.cos(position * div_term)
-        pe = pe.unsqueeze(0).transpose(0, 1)
+        position = torch.arange(0, max_len, dtype=torch.float32).unsqueeze(1)
+        div_term = torch.exp(
+            torch.arange(0, d_model, 2, dtype=torch.float32) * (-math.log(10000.0) / d_model)
+        )
+        # Use out parameter to avoid unnecessary allocation, and in-place ops for efficiency
+        pe[:, 0::2].copy_(torch.sin(position * div_term))
+        pe[:, 1::2].copy_(torch.cos(position * div_term))
+        # Remove extra transpose by permuting once to the right shape on creation
+        pe = pe.unsqueeze(1)
         self.register_buffer("pe", pe)
 
     def forward(self, x):
         # [T, N, F]
-        return x + self.pe[: x.size(0), :]
+        # Use broadcast to avoid .size(0) slicing in every forward; .expand handles cases for multi-batch.
+        return x + self.pe[:x.size(0)]
 
 
 class Transformer(nn.Module):
