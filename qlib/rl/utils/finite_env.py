@@ -11,7 +11,19 @@ from __future__ import annotations
 import copy
 import warnings
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Generator, List, Optional, Set, Tuple, Type, Union, cast
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Generator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    Union,
+    cast,
+)
 
 import gym
 import numpy as np
@@ -57,13 +69,25 @@ def fill_invalid(obj: int | float | bool | T) -> T:
 
 def is_invalid(arr: int | float | bool | T) -> bool:
     if isinstance(arr, np.ndarray):
-        if np.issubdtype(arr.dtype, np.floating):
+        dtype = arr.dtype
+        if np.issubdtype(dtype, np.floating):
+            if arr.size == 1:
+                return np.isnan(arr.item())
             return np.isnan(arr).all()
-        return cast(bool, cast(np.ndarray, np.iinfo(arr.dtype).max == arr).all())
+        max_val = np.iinfo(dtype).max
+        if arr.size == 1:
+            return arr.item() == max_val
+        return (arr == max_val).all()
     if isinstance(arr, dict):
-        return all(is_invalid(o) for o in arr.values())
+        for o in arr.values():
+            if not is_invalid(o):
+                return False
+        return True
     if isinstance(arr, (list, tuple)):
-        return all(is_invalid(o) for o in arr)
+        for o in arr:
+            if not is_invalid(o):
+                return False
+        return True
     if isinstance(arr, (int, float, bool, np.number)):
         return is_invalid(np.array(arr))
     return True
@@ -123,7 +147,10 @@ class FiniteVectorEnv(BaseVectorEnv):
     _logger: list[LogWriter]
 
     def __init__(
-        self, logger: LogWriter | list[LogWriter] | None, env_fns: list[Callable[..., gym.Env]], **kwargs: Any
+        self,
+        logger: LogWriter | list[LogWriter] | None,
+        env_fns: list[Callable[..., gym.Env]],
+        **kwargs: Any,
     ) -> None:
         super().__init__(env_fns, **kwargs)
 
