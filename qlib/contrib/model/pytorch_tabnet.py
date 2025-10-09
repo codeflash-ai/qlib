@@ -415,19 +415,20 @@ class TabNet_Decoder(nn.Module):
         super().__init__()
         self.out_dim = out_dim
         if n_shared > 0:
-            self.shared = nn.ModuleList()
-            self.shared.append(nn.Linear(inp_dim, 2 * out_dim))
-            for x in range(n_shared - 1):
-                self.shared.append(nn.Linear(out_dim, 2 * out_dim))  # preset the linear function we will use
+            shared = [nn.Linear(inp_dim, 2 * out_dim)]
+            shared += [nn.Linear(out_dim, 2 * out_dim) for _ in range(n_shared - 1)]
+            self.shared = nn.ModuleList(shared)
         else:
             self.shared = None
         self.n_steps = n_steps
-        self.steps = nn.ModuleList()
-        for x in range(n_steps):
-            self.steps.append(DecoderStep(inp_dim, out_dim, self.shared, n_ind, vbs))
+        self.steps = nn.ModuleList(
+            [DecoderStep(inp_dim, out_dim, self.shared, n_ind, vbs) for _ in range(n_steps)]
+        )
 
     def forward(self, x):
-        out = torch.zeros(x.size(0), self.out_dim).to(x.device)
+        # Allocate output tensor directly on the input's device and dtype.
+        out = torch.zeros(x.size(0), self.out_dim, device=x.device, dtype=x.dtype)
+        # Use a for loop as before, since step(x) may have side effects or use nontrivial logic.
         for step in self.steps:
             out += step(x)
         return out
