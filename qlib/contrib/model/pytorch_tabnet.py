@@ -597,10 +597,11 @@ class DecisionStep(nn.Module):
 
 def make_ix_like(input, dim=0):
     d = input.size(dim)
-    rho = torch.arange(1, d + 1, device=input.device, dtype=input.dtype)
+    # Precompute the range and view for better performance
     view = [1] * input.dim()
-    view[0] = -1
-    return rho.view(view).transpose(0, dim)
+    view[dim] = -1
+    rho = torch.arange(1, d + 1, device=input.device, dtype=input.dtype)
+    return rho.view(view)
 
 
 class SparsemaxFunction(Function):
