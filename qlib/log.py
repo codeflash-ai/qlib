@@ -10,6 +10,7 @@ from time import time
 from contextlib import contextmanager
 
 from .config import C
+from functools import lru_cache
 
 
 class MetaLogger(type):
@@ -167,7 +168,8 @@ class LogFilter(logging.Filter):
     def match_msg(filter_str, msg):
         match = False
         try:
-            if re.match(filter_str, msg):
+            pattern = LogFilter._get_compiled_pattern(filter_str)
+            if pattern.match(msg):
                 match = True
         except Exception:
             pass
@@ -180,6 +182,11 @@ class LogFilter(logging.Filter):
         elif isinstance(self.param, list):
             allow = not any(self.match_msg(p, record.msg) for p in self.param)
         return allow
+
+    @staticmethod
+    @lru_cache(maxsize=128)
+    def _get_compiled_pattern(filter_str):
+        return re.compile(filter_str)
 
 
 def set_global_logger_level(level: int, return_orig_handler_level: bool = False):
@@ -215,7 +222,9 @@ def set_global_logger_level(level: int, return_orig_handler_level: bool = False)
 
     """
     _handler_level_map = {}
-    qlib_logger = logging.root.manager.loggerDict.get("qlib", None)  # pylint: disable=E1101
+    qlib_logger = logging.root.manager.loggerDict.get(
+        "qlib", None
+    )  # pylint: disable=E1101
     if qlib_logger is not None:
         for _handler in qlib_logger.handlers:
             _handler_level_map[_handler] = _handler.level
