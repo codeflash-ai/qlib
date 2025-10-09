@@ -414,8 +414,7 @@ class SFM(Model):
             torch.cuda.empty_cache()
 
     def mse(self, pred, label):
-        loss = (pred - label) ** 2
-        return torch.mean(loss)
+        return torch.mean(torch.square(pred - label))
 
     def loss_fn(self, pred, label):
         mask = ~torch.isnan(label)
