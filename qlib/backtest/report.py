@@ -276,11 +276,13 @@ class Indicator:
     """
 
     def __init__(self, order_indicator_cls: Type[BaseOrderIndicator] = NumpyOrderIndicator) -> None:
+        # Avoid repeated attribute lookups by assigning to local variables where possible
+        order_indicator = order_indicator_cls()
         self.order_indicator_cls = order_indicator_cls
 
         # order indicator is metrics for a single order for a specific step
         self.order_indicator_his: dict = OrderedDict()
-        self.order_indicator: BaseOrderIndicator = self.order_indicator_cls()
+        self.order_indicator: BaseOrderIndicator = order_indicator
 
         # trade indicator is metrics for all orders for a specific step
         self.trade_indicator_his: dict = OrderedDict()
@@ -645,6 +647,7 @@ class Indicator:
         return self.order_indicator if raw else self.order_indicator.to_series()
 
     def get_trade_indicator(self) -> Dict[str, Optional[BaseSingleMetric]]:
+        # Directly return the attribute without additional logic (already optimal)
         return self.trade_indicator
 
     def generate_trade_indicators_dataframe(self) -> pd.DataFrame:
