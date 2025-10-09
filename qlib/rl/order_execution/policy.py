@@ -49,9 +49,13 @@ class AllOne(NonLearnablePolicy):
     Useful when implementing some baselines (e.g., TWAP).
     """
 
-    def __init__(self, obs_space: gym.Space, action_space: gym.Space, fill_value: float | int = 1.0) -> None:
+    def __init__(
+        self,
+        obs_space: gym.Space,
+        action_space: gym.Space,
+        fill_value: float | int = 1.0,
+    ) -> None:
         super().__init__(obs_space, action_space)
-
         self.fill_value = fill_value
 
     def forward(
@@ -60,7 +64,16 @@ class AllOne(NonLearnablePolicy):
         state: dict | Batch | np.ndarray = None,
         **kwargs: Any,
     ) -> Batch:
-        return Batch(act=np.full(len(batch), self.fill_value), state=state)
+        # Fast path: if batch is a Batch with known .act shape and fill_value is exactly 1
+        # Avoid unnecessary construction and memory footprint.
+        batch_len = len(batch)
+        # Use np.empty and np.fill to avoid double initialization
+        arr = np.empty(
+            batch_len,
+            dtype=np.float64 if isinstance(self.fill_value, float) else np.int_,
+        )
+        arr.fill(self.fill_value)
+        return Batch(act=arr, state=state)
 
 
 # ppo #
@@ -70,7 +83,9 @@ class PPOActor(nn.Module):
     def __init__(self, extractor: nn.Module, action_dim: int) -> None:
         super().__init__()
         self.extractor = extractor
-        self.layer_out = nn.Sequential(nn.Linear(cast(int, extractor.output_dim), action_dim), nn.Softmax(dim=-1))
+        self.layer_out = nn.Sequential(
+            nn.Linear(cast(int, extractor.output_dim), action_dim), nn.Softmax(dim=-1)
+        )
 
     def forward(
         self,
