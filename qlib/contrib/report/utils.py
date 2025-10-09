@@ -1,10 +1,19 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 
-def sub_fig_generator(sub_figsize=(3, 3), col_n=10, row_n=1, wspace=None, hspace=None, sharex=False, sharey=False):
+def sub_fig_generator(
+    sub_figsize=(3, 3),
+    col_n=10,
+    row_n=1,
+    wspace=None,
+    hspace=None,
+    sharex=False,
+    sharey=False,
+):
     """sub_fig_generator.
     it will return a generator, each row contains <col_n> sub graph
 
@@ -33,7 +42,11 @@ def sub_fig_generator(sub_figsize=(3, 3), col_n=10, row_n=1, wspace=None, hspace
 
     while True:
         fig, axes = plt.subplots(
-            row_n, col_n, figsize=(sub_figsize[0] * col_n, sub_figsize[1] * row_n), sharex=sharex, sharey=sharey
+            row_n,
+            col_n,
+            figsize=(sub_figsize[0] * col_n, sub_figsize[1] * row_n),
+            sharex=sharex,
+            sharey=sharey,
         )
         plt.subplots_adjust(wspace=wspace, hspace=hspace)
         axes = axes.reshape(row_n, col_n)
@@ -65,10 +78,31 @@ def guess_plotly_rangebreaks(dt_index: pd.DatetimeIndex):
 
     """
     dt_idx = dt_index.sort_values()
-    gaps = dt_idx[1:] - dt_idx[:-1]
+    if len(dt_idx) < 2:
+        return []
+
+    # Vectorized operations for difference calculation
+    dt_idx_values = dt_idx.values
+    gaps = np.diff(dt_idx_values).astype("timedelta64[ns]")
     min_gap = gaps.min()
-    gaps_to_break = {}
-    for gap, d in zip(gaps, dt_idx[:-1]):
-        if gap > min_gap:
-            gaps_to_break.setdefault(gap - min_gap, []).append(d + min_gap)
-    return [dict(values=v, dvalue=int(k.total_seconds() * 1000)) for k, v in gaps_to_break.items()]
+    mask = gaps > min_gap
+
+    if not np.any(mask):
+        return []
+
+    # Compute keys (gap - min_gap) and values (d + min_gap) in vectorized form
+    gaps_to_break_keys = gaps[mask] - min_gap
+    d_positions = np.where(mask)[0]  # indices in dt_idx[:-1] where gap > min_gap
+    d_values = dt_idx_values[d_positions] + min_gap
+
+    # Use a hash table to group by gap size efficiently
+    from collections import defaultdict
+
+    gaps_to_break = defaultdict(list)
+    for k, v in zip(gaps_to_break_keys, d_values):
+        gaps_to_break[k].append(pd.Timestamp(v))
+
+    return [
+        dict(values=v, dvalue=int(k.astype("timedelta64[ms]").astype(np.int64)))
+        for k, v in gaps_to_break.items()
+    ]
