@@ -509,7 +509,7 @@ class IndexData(metaclass=index_data_ops_creator):
             return self.__class__(np.nan_to_num(self.data, nan=value), *self.indices)
 
     def count(self):
-        return len(self.data[~np.isnan(self.data)])
+        return np.count_nonzero(~np.isnan(self.data))
 
     def all(self):
         if None in self.data:
