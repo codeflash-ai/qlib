@@ -64,14 +64,34 @@ class SepDataFrame:
         Assumptions:
         - inplace methods will return None
         """
+        _df_dict = self._df_dict
         inplace = False
-        df_dict = {}
-        for k, df in self._df_dict.items():
-            df_dict[k] = getattr(df, method)(*args, **kwargs)
-            if df_dict[k] is None:
+        # Prebuild the functional method and its arguments, making attribute lookup on the loop hot path unnecessary
+        method_cache = {}
+        out = {}
+        use_method_cache = len(_df_dict) > 1  # avoid overhead if only a single item
+
+        # Move local variables to function scope for faster access
+        get_method = pd.DataFrame.__dict__.get  # type: ignore
+
+        for k, df in _df_dict.items():
+            # Only do 'getattr' lookup once per method per class for possible speedup (if types are identical)
+            df_type = type(df)
+            if use_method_cache:
+                try:
+                    func = method_cache[df_type]
+                except KeyError:
+                    func = getattr(df, method)
+                    method_cache[df_type] = func
+            else:
+                func = getattr(df, method)
+            res = func(*args, **kwargs)
+            out[k] = res
+            if res is None:
                 inplace = True
+
         if not inplace:
-            return SepDataFrame(df_dict=df_dict, join=self.join, skip_align=skip_align)
+            return SepDataFrame(df_dict=out, join=self.join, skip_align=skip_align)
 
     def sort_index(self, *args, **kwargs):
         return self.apply_each("sort_index", True, *args, **kwargs)
@@ -110,7 +130,9 @@ class SepDataFrame:
                     self._df_dict[_df_dict_key] = df.to_frame(col_name)
                 else:
                     df_copy = df.copy()  # avoid changing df
-                    df_copy.columns = pd.MultiIndex.from_tuples([(*col_name, *idx) for idx in df.columns.to_list()])
+                    df_copy.columns = pd.MultiIndex.from_tuples(
+                        [(*col_name, *idx) for idx in df.columns.to_list()]
+                    )
                     self._df_dict[_df_dict_key] = df_copy
 
     def __delitem__(self, item: str):
@@ -163,12 +185,18 @@ class SDFLoc:
                 return self._sdf[args]
             elif isinstance(args, (tuple, list)):
                 new_df_dict = {k: self._sdf[k] for k in args}
-                return SepDataFrame(new_df_dict, join=self.join if self.join in args else args[0], skip_align=True)
+                return SepDataFrame(
+                    new_df_dict,
+                    join=self.join if self.join in args else args[0],
+                    skip_align=True,
+                )
             else:
                 raise NotImplementedError(f"This type of input is not supported")
         elif self.axis == 0:
             return SepDataFrame(
-                {k: df.loc(axis=0)[args] for k, df in self._sdf._df_dict.items()}, join=self.join, skip_align=True
+                {k: df.loc(axis=0)[args] for k, df in self._sdf._df_dict.items()},
+                join=self.join,
+                skip_align=True,
             )
         else:
             df = self._sdf
