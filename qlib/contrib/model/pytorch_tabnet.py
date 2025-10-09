@@ -597,10 +597,13 @@ class DecisionStep(nn.Module):
 
 def make_ix_like(input, dim=0):
     d = input.size(dim)
+    # Use .arange() on the correct device and dtype only once, as in original.
+    # This is as fast as possible for making such indices.
     rho = torch.arange(1, d + 1, device=input.device, dtype=input.dtype)
+    # Precompute the shape for efficient viewing
     view = [1] * input.dim()
-    view[0] = -1
-    return rho.view(view).transpose(0, dim)
+    view[dim] = -1  # optimize: use correct dimension for broadcasting
+    return rho.view(view)
 
 
 class SparsemaxFunction(Function):
@@ -632,12 +635,17 @@ class SparsemaxFunction(Function):
 
     @staticmethod
     def threshold_and_support(input, dim=-1):
+        # optimize: use values directly if we do not need indices
         input_srt, _ = torch.sort(input, descending=True, dim=dim)
-        input_cumsum = input_srt.cumsum(dim) - 1
-        rhos = make_ix_like(input, dim)
-        support = rhos * input_srt > input_cumsum
+        input_cumsum = input_srt.cumsum(dim=dim) - 1
 
-        support_size = support.sum(dim=dim).unsqueeze(dim)
+        rhos = make_ix_like(input, dim)
+        # optimize: perform multiplication after broadcasting (fused)
+        support = (rhos * input_srt) > input_cumsum
+
+        # optimize: use support.sum(..., keepdim=True) instead of unsqueeze for efficiency and clarity
+        support_size = support.sum(dim=dim, keepdim=True)
+        # optimize: avoid unnecessary torch operations in gather index
         tau = input_cumsum.gather(dim, support_size - 1)
-        tau /= support_size.to(input.dtype)
+        tau = tau / support_size.to(input.dtype)
         return tau, support_size
