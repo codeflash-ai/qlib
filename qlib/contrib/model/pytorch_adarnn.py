@@ -362,11 +362,9 @@ def get_stock_loader(df, batch_size, shuffle=True):
 
 
 def get_index(num_domain=2):
-    index = []
-    for i in range(num_domain):
-        for j in range(i + 1, num_domain + 1):
-            index.append((i, j))
-    return index
+    # Use list comprehension for efficiency and CPython optimization
+    # The range for j must be i+1 to num_domain inclusive
+    return [(i, j) for i in range(num_domain) for j in range(i + 1, num_domain + 1)]
 
 
 class AdaRNN(nn.Module):
