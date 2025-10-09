@@ -214,13 +214,23 @@ def set_global_logger_level(level: int, return_orig_handler_level: bool = False)
             tmp_logger_01.info("3. tmp_logger_01 info do not show")
 
     """
-    _handler_level_map = {}
-    qlib_logger = logging.root.manager.loggerDict.get("qlib", None)  # pylint: disable=E1101
-    if qlib_logger is not None:
+    qlib_logger = logging.root.manager.loggerDict.get(
+        "qlib", None
+    )  # pylint: disable=E1101
+    if qlib_logger is None:
+        return {} if return_orig_handler_level else None
+
+    # Preallocate the map only if needed
+    if return_orig_handler_level:
+        _handler_level_map = {}
         for _handler in qlib_logger.handlers:
             _handler_level_map[_handler] = _handler.level
             _handler.level = level
-    return _handler_level_map if return_orig_handler_level else None
+        return _handler_level_map
+    else:
+        for _handler in qlib_logger.handlers:
+            _handler.level = level
+        return None
 
 
 @contextmanager
