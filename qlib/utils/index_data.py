@@ -504,9 +504,20 @@ class IndexData(metaclass=index_data_ops_creator):
 
     def fillna(self, value=0.0, inplace: bool = False):
         if inplace:
-            self.data = np.nan_to_num(self.data, nan=value)
+            # Use np.isnan and np.copyto for in-place replacement for better efficiency
+            mask = np.isnan(self.data)
+            if np.any(mask):
+                np.copyto(self.data, value, where=mask)
+            # No return needed; preserves side effect and in-place mutation
         else:
-            return self.__class__(np.nan_to_num(self.data, nan=value), *self.indices)
+            # Fast path: if no NaN, return self or new instance with data directly
+            if not np.isnan(self.data).any():
+                # This always returns a new instance, as per prior logic
+                return self.__class__(self.data.copy(), *self.indices)
+            # Otherwise, only convert necessary parts
+            out_data = self.data.copy()
+            np.copyto(out_data, value, where=np.isnan(out_data))
+            return self.__class__(out_data, *self.indices)
 
     def count(self):
         return len(self.data[~np.isnan(self.data)])
