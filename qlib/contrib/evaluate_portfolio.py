@@ -24,9 +24,10 @@ def _get_position_value_from_df(evaluate_date, position, close_data_df):
         same in get_position_value()
     """
     value = 0
+    close_col = close_data_df["$close"]
     for stock_id, report in position.items():
         if stock_id != "cash":
-            value += report["amount"] * close_data_df["$close"][stock_id][evaluate_date]
+            value += report["amount"] * close_col[stock_id][evaluate_date]
             # value += report['amount'] * report['price']
     if "cash" in position:
         value += position["cash"]
@@ -97,7 +98,9 @@ def get_position_list_value(positions):
     # return dict for time:position_value
     value_dict = OrderedDict()
     for day, position in positions.items():
-        value = _get_position_value_from_df(evaluate_date=day, position=position, close_data_df=close_data_df)
+        value = _get_position_value_from_df(
+            evaluate_date=day, position=position, close_data_df=close_data_df
+        )
         value_dict[day] = value
     return value_dict
 
@@ -187,7 +190,9 @@ def get_max_drawdown_from_series(r):
     """
     # mdd = ((r.cumsum() - r.cumsum().cummax()) / (1 + r.cumsum().cummax())).min()
 
-    mdd = (((1 + r).cumprod() - (1 + r).cumprod().cummax()) / ((1 + r).cumprod().cummax())).min()
+    mdd = (
+        ((1 + r).cumprod() - (1 + r).cumprod().cummax()) / ((1 + r).cumprod().cummax())
+    ).min()
 
     return mdd
 
