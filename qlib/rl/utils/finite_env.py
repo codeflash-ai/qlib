@@ -11,7 +11,19 @@ from __future__ import annotations
 import copy
 import warnings
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Generator, List, Optional, Set, Tuple, Type, Union, cast
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Generator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    Union,
+    cast,
+)
 
 import gym
 import numpy as np
@@ -38,13 +50,15 @@ T = Union[dict, list, tuple, np.ndarray]
 
 def fill_invalid(obj: int | float | bool | T) -> T:
     if isinstance(obj, (int, float, bool)):
-        return fill_invalid(np.array(obj))
+        arr = np.array(obj)
+        if np.issubdtype(arr.dtype, np.floating):
+            return np.full((), np.nan, dtype=arr.dtype)
+        return np.full((), np.iinfo(arr.dtype).max, dtype=arr.dtype)
     if hasattr(obj, "dtype"):
         if isinstance(obj, np.ndarray):
             if np.issubdtype(obj.dtype, np.floating):
                 return np.full_like(obj, np.nan)
             return np.full_like(obj, np.iinfo(obj.dtype).max)
-        # dealing with corner cases that numpy number is not supported by tianshou's sharray
         return fill_invalid(np.array(obj))
     elif isinstance(obj, dict):
         return {k: fill_invalid(v) for k, v in obj.items()}
@@ -123,7 +137,10 @@ class FiniteVectorEnv(BaseVectorEnv):
     _logger: list[LogWriter]
 
     def __init__(
-        self, logger: LogWriter | list[LogWriter] | None, env_fns: list[Callable[..., gym.Env]], **kwargs: Any
+        self,
+        logger: LogWriter | list[LogWriter] | None,
+        env_fns: list[Callable[..., gym.Env]],
+        **kwargs: Any,
     ) -> None:
         super().__init__(env_fns, **kwargs)
 
