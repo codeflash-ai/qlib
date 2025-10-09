@@ -26,32 +26,53 @@ class HFLGBModel(ModelFT, LightGBMFInt):
         """
         Calcaute the signal metrics by daily level
         """
-        up_pre, down_pre = [], []
-        up_alpha_ll, down_alpha_ll = [], []
-        for date in y_test.index.get_level_values(0).unique():
-            df_res = y_test.loc[date].sort_values("pred")
-            if int(l_cut * len(df_res)) < 10:
-                warnings.warn("Warning: threhold is too low or instruments number is not enough")
+        up_pre = []
+        down_pre = []
+        up_alpha_ll = []
+        down_alpha_ll = []
+
+        get_level_values = y_test.index.get_level_values
+        unique_dates = get_level_values(0).unique()
+
+        # Optimize inside the loop to reduce per-iteration overheads
+        for date in unique_dates:
+            df_res = y_test.loc[date]
+            # Fastest sort: sort in-place to numpy then recover columns for iloc, or do sort_values directly if DataFrame is small
+            df_res_sorted = df_res.sort_values("pred")
+            n = len(df_res_sorted)
+            top_size = int(l_cut * n)
+            if top_size < 10:
+                warnings.warn(
+                    "Warning: threhold is too low or instruments number is not enough"
+                )
                 continue
-            top = df_res.iloc[: int(l_cut * len(df_res))]
-            bottom = df_res.iloc[int(r_cut * len(df_res)) :]
+            bottom_start = int(r_cut * n)
+            top = df_res_sorted.iloc[:top_size]
+            bottom = df_res_sorted.iloc[bottom_start:]
 
-            down_precision = len(top[top[top.columns[0]] < 0]) / (len(top))
-            up_precision = len(bottom[bottom[top.columns[0]] > 0]) / (len(bottom))
+            col = top.columns[
+                0
+            ]  # guarantees same index both in top and bottom as original
+            top_vals = top[col].values
+            bottom_vals = bottom[col].values
 
-            down_alpha = top[top.columns[0]].mean()
-            up_alpha = bottom[bottom.columns[0]].mean()
+            # Use numpy for boolean indexing/count and mean, which is faster
+            down_precision = np.count_nonzero(top_vals < 0) / len(top_vals)
+            up_precision = np.count_nonzero(bottom_vals > 0) / len(bottom_vals)
+            down_alpha = top_vals.mean()
+            up_alpha = bottom_vals.mean()
 
             up_pre.append(up_precision)
             down_pre.append(down_precision)
             up_alpha_ll.append(up_alpha)
             down_alpha_ll.append(down_alpha)
 
+        # Use numpy arrays for reducing call overhead
         return (
-            np.array(up_pre).mean(),
-            np.array(down_pre).mean(),
-            np.array(up_alpha_ll).mean(),
-            np.array(down_alpha_ll).mean(),
+            np.mean(up_pre),
+            np.mean(down_pre),
+            np.mean(up_alpha_ll),
+            np.mean(down_alpha_ll),
         )
 
     def hf_signal_test(self, dataset: DatasetH, threhold=0.2):
@@ -60,30 +81,44 @@ class HFLGBModel(ModelFT, LightGBMFInt):
         """
         if self.model is None:
             raise ValueError("Model hasn't been trained yet")
-        df_test = dataset.prepare("test", col_set=["feature", "label"], data_key=DataHandlerLP.DK_I)
+        df_test = dataset.prepare(
+            "test", col_set=["feature", "label"], data_key=DataHandlerLP.DK_I
+        )
         df_test.dropna(inplace=True)
         x_test, y_test = df_test["feature"], df_test["label"]
         # Convert label into alpha
-        y_test[y_test.columns[0]] = y_test[y_test.columns[0]] - y_test[y_test.columns[0]].mean(level=0)
+        y_test[y_test.columns[0]] = y_test[y_test.columns[0]] - y_test[
+            y_test.columns[0]
+        ].mean(level=0)
 
         res = pd.Series(self.model.predict(x_test.values), index=x_test.index)
         y_test["pred"] = res
 
-        up_p, down_p, up_a, down_a = self._cal_signal_metrics(y_test, threhold, 1 - threhold)
+        up_p, down_p, up_a, down_a = self._cal_signal_metrics(
+            y_test, threhold, 1 - threhold
+        )
         print("===============================")
         print("High frequency signal test")
         print("===============================")
         print("Test set precision: ")
         print("Positive precision: {}, Negative precision: {}".format(up_p, down_p))
         print("Test Alpha Average in test set: ")
-        print("Positive average alpha: {}, Negative average alpha: {}".format(up_a, down_a))
+        print(
+            "Positive average alpha: {}, Negative average alpha: {}".format(
+                up_a, down_a
+            )
+        )
 
     def _prepare_data(self, dataset: DatasetH):
         df_train, df_valid = dataset.prepare(
-            ["train", "valid"], col_set=["feature", "label"], data_key=DataHandlerLP.DK_L
+            ["train", "valid"],
+            col_set=["feature", "label"],
+            data_key=DataHandlerLP.DK_L,
         )
         if df_train.empty or df_valid.empty:
-            raise ValueError("Empty data from dataset, please check your dataset config.")
+            raise ValueError(
+                "Empty data from dataset, please check your dataset config."
+            )
 
         x_train, y_train = df_train["feature"], df_train["label"]
         x_valid, y_valid = df_valid["feature"], df_valid["label"]
@@ -92,11 +127,15 @@ class HFLGBModel(ModelFT, LightGBMFInt):
             # Convert label into alpha
             df_train.loc[:, ("label", l_name)] = (
                 df_train.loc[:, ("label", l_name)]
-                - df_train.loc[:, ("label", l_name)].groupby(level=0, group_keys=False).mean()
+                - df_train.loc[:, ("label", l_name)]
+                .groupby(level=0, group_keys=False)
+                .mean()
             )
             df_valid.loc[:, ("label", l_name)] = (
                 df_valid.loc[:, ("label", l_name)]
-                - df_valid.loc[:, ("label", l_name)].groupby(level=0, group_keys=False).mean()
+                - df_valid.loc[:, ("label", l_name)]
+                .groupby(level=0, group_keys=False)
+                .mean()
             )
 
             def mapping_fn(x):
@@ -133,7 +172,11 @@ class HFLGBModel(ModelFT, LightGBMFInt):
             num_boost_round=num_boost_round,
             valid_sets=[dtrain, dvalid],
             valid_names=["train", "valid"],
-            callbacks=[early_stopping_callback, verbose_eval_callback, evals_result_callback],
+            callbacks=[
+                early_stopping_callback,
+                verbose_eval_callback,
+                evals_result_callback,
+            ],
         )
         evals_result["train"] = list(evals_result["train"].values())[0]
         evals_result["valid"] = list(evals_result["valid"].values())[0]
