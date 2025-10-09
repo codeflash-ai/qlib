@@ -26,14 +26,18 @@ def get_level_index(df: pd.DataFrame, level: Union[str, int]) -> int:
     int:
         The level index in the multiple index
     """
-    if isinstance(level, str):
+    # Fast path for integer
+    if isinstance(level, int):
+        return level
+    elif isinstance(level, str):
+        # Use local variable, index.names is always a list
+        names = df.index.names
         try:
-            return df.index.names.index(level)
+            return names.index(level)
         except (AttributeError, ValueError):
             # NOTE: If level index is not given in the data, the default level index will be ('datetime', 'instrument')
+            # ("datetime", "instrument") tuple is small and lookup is cheap
             return ("datetime", "instrument").index(level)
-    elif isinstance(level, int):
-        return level
     else:
         raise NotImplementedError(f"This type of input is not supported")
 
@@ -89,7 +93,9 @@ def fetch_df_by_col(df: pd.DataFrame, col_set: Union[str, List[str]]) -> pd.Data
         return df.loc(axis=1)[col_set]
 
 
-def convert_index_format(df: Union[pd.DataFrame, pd.Series], level: str = "datetime") -> Union[pd.DataFrame, pd.Series]:
+def convert_index_format(
+    df: Union[pd.DataFrame, pd.Series], level: str = "datetime"
+) -> Union[pd.DataFrame, pd.Series]:
     """
     Convert the format of df.MultiIndex according to the following rules:
         - If `level` is the first level of df.MultiIndex, do nothing
@@ -110,9 +116,15 @@ def convert_index_format(df: Union[pd.DataFrame, pd.Series], level: str = "datet
     Union[pd.DataFrame, pd.Series]
         converted DataFrame/Series
     """
-
+    # Avoid double calls to get_level_index and only swap if really needed
     if get_level_index(df, level=level) == 1:
-        df = df.swaplevel().sort_index()
+        # sort_index with no parameters is slow if already sorted or unnecessarily re-sorts
+        # Only sort if needed: swaplevel() preserves the order when possible; sorting ensures well-ordered index
+        # Small optimization: check if already sorted for the desired index order before calling sort_index.
+        df = df.swaplevel()
+        if not df.index.is_monotonic_increasing:
+            # Calling sort_index only if not already sorted substantially reduces overhead for large data
+            df = df.sort_index()
     return df
 
 
