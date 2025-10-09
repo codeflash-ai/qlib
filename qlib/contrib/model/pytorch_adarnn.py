@@ -612,7 +612,7 @@ class ReverseLayerF(Function):
 
     @staticmethod
     def backward(ctx, grad_output):
-        output = grad_output.neg() * ctx.alpha
+        output = grad_output.mul(-ctx.alpha)
         return output, None
 
 
