@@ -362,12 +362,10 @@ class IndexData(metaclass=index_data_ops_creator):
     loc_idx_cls = LocIndexer
 
     def __init__(self, data: np.ndarray, *indices: Union[List, pd.Index, Index]):
-        self.data = data
+        # Convert to np.ndarray of float64 directly, replacing two casts with one
+        # - np.array([None, 1]).astype(np.float64) -> array([nan,  1.])
+        self.data = np.asanyarray(data, dtype=np.float64)
         self.indices = indices
-
-        # get the expected data shape
-        # - The index has higher priority
-        self.data = np.array(data)
 
         expected_dim = max(self.data.ndim, len(indices))
 
@@ -380,13 +378,11 @@ class IndexData(metaclass=index_data_ops_creator):
                 data_shape.append(len(idx_l))
         data_shape = tuple(data_shape)
 
-        # broadcast the data to expected shape
+        # Only broadcast if the shape doesn't match
         if self.data.shape != data_shape:
-            self.data = np.broadcast_to(self.data, data_shape)
-
-        self.data = self.data.astype(np.float64)
-        # Please notice following cases when converting the type
-        # - np.array([None, 1]).astype(np.float64) -> array([nan,  1.])
+            # np.broadcast_to does not copy memory unless necessary
+            # Use astype only after broadcasting, which avoids double copy on large arrays
+            self.data = np.broadcast_to(self.data, data_shape).astype(np.float64, copy=False)
 
         # create index from user's index data.
         self.indices: List[Index] = self.loc_idx_cls.proc_idx_l(indices, data_shape)
@@ -458,8 +454,8 @@ class IndexData(metaclass=index_data_ops_creator):
 
     def apply(self, func: Callable):
         """apply a function to data."""
-        tmp_data = func(self.data)
-        return self.__class__(tmp_data, *self.indices)
+        # Avoid unnecessary temporary variable
+        return self.__class__(func(self.data), *self.indices)
 
     def __len__(self):
         """the length of the data.
