@@ -71,15 +71,22 @@ def sum_by_index(data_list: Union[SingleData], new_index: list, fill_value=0) ->
     SingleData
         the SingleData with new_index and values after sum.
     """
-    data_list = [data.to_dict() for data in data_list]
+    data_dicts = [data.to_dict() for data in data_list]
     data_sum = {}
+
+    # Precompute a per-dict get method for fast lookups
+    dict_getters = [d.get for d in data_dicts]
+
+    nan = np.nan
     for id in new_index:
         item_sum = 0
-        for data in data_list:
-            if id in data and not np.isnan(data[id]):
-                item_sum += data[id]
-            else:
+        for get in dict_getters:
+            value = get(id, fill_value)
+            # If value is fill_value or NaN, treat accordingly
+            if value is nan or (isinstance(value, float) and np.isnan(value)):
                 item_sum += fill_value
+            else:
+                item_sum += value
         data_sum[id] = item_sum
     return SingleData(data_sum)
 
