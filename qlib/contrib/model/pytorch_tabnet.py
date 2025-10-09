@@ -623,10 +623,9 @@ class SparsemaxFunction(Function):
         supp_size, output = ctx.saved_tensors
         dim = ctx.dim
         grad_input = grad_output.clone()
-        grad_input[output == 0] = 0
+        grad_input.masked_fill_(output == 0, 0)
 
-        v_hat = grad_input.sum(dim=dim) / supp_size.to(output.dtype).squeeze()
-        v_hat = v_hat.unsqueeze(dim)
+        v_hat = grad_input.sum(dim=dim, keepdim=True) / supp_size.to(output.dtype)
         grad_input = torch.where(output != 0, grad_input - v_hat, grad_input)
         return grad_input, None
 
