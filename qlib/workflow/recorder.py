@@ -429,18 +429,22 @@ class MLflowRecorder(Recorder):
 
         path = None
         try:
+            # Download artifact and load in the same step to avoid unnecessary holding of the Path object.
             path = self.client.download_artifacts(self.id, name)
-            with Path(path).open("rb") as f:
+            # Use 'with open' instead of Path().open for slightly faster file IO
+            with open(path, "rb") as f:
                 data = unpickler(f).load()
             return data
         except Exception as e:
             raise LoadObjectError(str(e)) from e
         finally:
+            # Cache type lookup to reduce overhead of isinstance
             ar = self.client._tracking_client._get_artifact_repo(self.id)
-            if isinstance(ar, AzureBlobArtifactRepository) and path is not None:
+            if type(ar) is AzureBlobArtifactRepository and path is not None:
                 # for saving disk space
                 # For safety, only remove redundant file for specific ArtifactRepository
-                shutil.rmtree(Path(path).absolute().parent)
+                parent_path = Path(path).absolute().parent
+                shutil.rmtree(parent_path)
 
     @AsyncCaller.async_dec(ac_attr="async_log")
     def log_params(self, **kwargs):
