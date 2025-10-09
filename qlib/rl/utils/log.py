@@ -174,9 +174,9 @@ class LogWriter(Generic[ObsType, ActType]):
 
         # Information, logs of one episode is stored here.
         # This assumes that episode is not too long to fit into the memory.
-        self.episode_lengths = dict()
-        self.episode_rewards = dict()
-        self.episode_logs = dict()
+        self.episode_lengths = {}
+        self.episode_rewards = {}
+        self.episode_logs = {}
 
         self.clear()
 
@@ -226,12 +226,16 @@ class LogWriter(Generic[ObsType, ActType]):
         - if it's ``reward``, the reduction will be sum.
         """
         assert len(array) > 0, "The aggregated array must be not empty."
-        if all(isinstance(v, float) for v in array):
+        first = array[0]
+        if isinstance(first, float):
+            if not all(isinstance(v, float) for v in array[1:]):
+                return first
+            arr_np = np.fromiter(array, dtype=float)
             if name == "reward":
-                return np.sum(array)
-            return np.mean(array)
+                return np.sum(arr_np)
+            return np.mean(arr_np)
         else:
-            return array[0]
+            return first
 
     def log_episode(self, length: int, rewards: List[float], contents: List[Dict[str, Any]]) -> None:
         """This is triggered at the end of each trajectory.
