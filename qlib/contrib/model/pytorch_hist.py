@@ -422,10 +422,18 @@ class HISTModel(nn.Module):
         self.fc_out = nn.Linear(hidden_size, 1)
 
     def cal_cos_similarity(self, x, y):  # the 2nd dimension of x and y are the same
-        xy = x.mm(torch.t(y))
-        x_norm = torch.sqrt(torch.sum(x * x, dim=1)).reshape(-1, 1)
-        y_norm = torch.sqrt(torch.sum(y * y, dim=1)).reshape(-1, 1)
-        cos_similarity = xy / (x_norm.mm(torch.t(y_norm)) + 1e-6)
+        # Use torch.linalg.norm, which is faster and more memory efficient for L2 norm
+        # Also, avoids unnecessary reshape calls
+        xy = torch.mm(x, y.T)
+
+        x_norm = torch.linalg.norm(x, dim=1).unsqueeze(1)
+        y_norm = torch.linalg.norm(y, dim=1).unsqueeze(1)
+
+        # Avoid recomputation - preallocate denominator matrix
+        # The denominator is always non-negative, so no need for extra guard
+        denom = torch.mm(x_norm, y_norm.T).add_(1e-6)
+
+        cos_similarity = xy / denom
         return cos_similarity
 
     def forward(self, x, concept_matrix):
