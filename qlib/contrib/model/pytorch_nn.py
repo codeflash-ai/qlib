@@ -339,14 +339,25 @@ class DNNModelPytorch(Model):
         return self.train_optimizer.param_groups[0]["lr"]
 
     def get_loss(self, pred, w, target, loss_type):
-        pred, w, target = pred.reshape(-1), w.reshape(-1), target.reshape(-1)
+        # Minimize overhead and maximize vectorization in torch operations
         if loss_type == "mse":
-            sqr_loss = torch.mul(pred - target, pred - target)
-            loss = torch.mul(sqr_loss, w).mean()
+            pred = pred.view(-1)
+            target = target.view(-1)
+            w = w.view(-1)
+            # Use torch's fused mul and mean; combine ops where possible
+            diff = pred - target
+            # Use out= for inplace result in torch.mul
+            sqr_loss = diff.mul(diff)
+            weighted_loss = sqr_loss.mul(w)
+            loss = weighted_loss.mean()
             return loss
         elif loss_type == "binary":
-            loss = nn.BCEWithLogitsLoss(weight=w)
-            return loss(pred, target)
+            pred = pred.view(-1)
+            target = target.view(-1)
+            w = w.view(-1)
+            # BCEWithLogitsLoss is instantiated with weight argument
+            loss_fn = nn.BCEWithLogitsLoss(weight=w)
+            return loss_fn(pred, target)
         else:
             raise NotImplementedError("loss {} is not supported!".format(loss_type))
 
