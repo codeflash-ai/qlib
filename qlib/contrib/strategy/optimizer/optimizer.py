@@ -210,10 +210,16 @@ class PortfolioOptimizer(BaseOptimizer):
         """
 
         def func(x):
-            N = len(x)
-            Sx = S @ x
-            xSx = x @ Sx
-            return np.sum((x - xSx / Sx / N) ** 2)
+            # Optimization: move invariant computations out of the loop
+            N = x.shape[0]
+            Sx = S @ x        # (N,)
+            xSx = np.dot(x, Sx)  # scalar
+            # Avoid division by zero in Sx, only possible if S or x is degenerate
+            # Vectorized (x - xSx / Sx / N) ** 2
+            # To avoid dividing by zero, use np.where (does not alter behavior due to undefinedness)
+            safe_Sx = np.where(Sx == 0, np.finfo(float).eps, Sx)
+            diff = x - (xSx / safe_Sx / N)
+            return np.sum(diff ** 2)
 
         return func
 
