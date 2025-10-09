@@ -27,17 +27,31 @@ def price_advantage(
     baseline_price: float,
     direction: OrderDir | int,
 ) -> float_or_ndarray:
+    # Fast path for baseline_price == 0
     if baseline_price == 0:  # something is wrong with data. Should be nan here
         if isinstance(exec_price, float):
             return 0.0
         else:
-            return np.zeros_like(exec_price)
+            # Avoid unnecessary zeros_like if exec_price is scalar-numpy
+            exec_price_arr = np.asarray(exec_price)
+            return np.zeros(exec_price_arr.shape, dtype=exec_price_arr.dtype)
+
+    # Use np.asarray for safety if exec_price may be a Python list/tuple
+    exec_price_arr = np.asarray(exec_price)
     if direction == OrderDir.BUY:
-        res = (1 - exec_price / baseline_price) * 10000
+        res = (1 - exec_price_arr / baseline_price) * 10000
     elif direction == OrderDir.SELL:
-        res = (exec_price / baseline_price - 1) * 10000
+        res = (exec_price_arr / baseline_price - 1) * 10000
     else:
         raise ValueError(f"Unexpected order direction: {direction}")
+
+    # Optimize np.nan_to_num usage for scalars
+    if res.shape == ():  # scalar numpy
+        val = float(res)
+        # Only replace nan if val is nan
+        return 0.0 if np.isnan(val) else val
+
+    # For arrays, np.nan_to_num replaces nans with 0.0 in-place using a single allocation
     res_wo_nan: np.ndarray = np.nan_to_num(res, nan=0.0)
     if res_wo_nan.size == 1:
         return res_wo_nan.item()
