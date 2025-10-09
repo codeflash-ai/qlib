@@ -19,6 +19,8 @@ from qlib.log import get_module_logger
 from qlib.model.base import Model
 from qlib.utils import get_or_create_path
 
+_KLCRITERION = nn.KLDivLoss(reduction="batchmean")
+
 
 class ADARNN(Model):
     """ADARNN Model
@@ -771,20 +773,28 @@ def pa(X, Y):
 
 
 def kl_div(source, target):
-    if len(source) < len(target):
-        target = target[: len(source)]
-    elif len(source) > len(target):
-        source = source[: len(target)]
-    criterion = nn.KLDivLoss(reduction="batchmean")
-    loss = criterion(source.log(), target)
+    # Ensure source and target are of the same length by slicing
+    min_len = min(len(source), len(target))
+    if len(source) != min_len:
+        source = source[:min_len]
+    if len(target) != min_len:
+        target = target[:min_len]
+    # Use torch.log directly instead of source.log() to avoid any potential inplace ambiguity with views
+    loss = _KLCRITERION(torch.log(source), target)
     return loss
 
 
 def js(source, target):
-    if len(source) < len(target):
-        target = target[: len(source)]
-    elif len(source) > len(target):
-        source = source[: len(target)]
-    M = 0.5 * (source + target)
-    loss_1, loss_2 = kl_div(source, M), kl_div(target, M)
+    # Ensure source and target are of the same length by slicing
+    min_len = min(len(source), len(target))
+    if len(source) != min_len:
+        source = source[:min_len]
+    if len(target) != min_len:
+        target = target[:min_len]
+    # Compute M in-place where possible to save memory and runtime
+    M = torch.add(source, target)
+    M.mul_(0.5)
+    # Call kl_div with already-aligned tensors
+    loss_1 = kl_div(source, M)
+    loss_2 = kl_div(target, M)
     return 0.5 * (loss_1 + loss_2)
