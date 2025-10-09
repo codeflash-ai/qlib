@@ -62,6 +62,9 @@ class PortfolioOptimizer(BaseOptimizer):
         self.tol = tol
         self.scale_return = scale_return
 
+        self._bounds_cache = so.Bounds(0.0, 1.0)
+        self._full_investment_constraint = {"type": "eq", "fun": lambda x: np.sum(x) - 1}
+
     def __call__(
         self,
         S: Union[np.ndarray, pd.DataFrame],
@@ -227,10 +230,10 @@ class PortfolioOptimizer(BaseOptimizer):
         """
 
         # no shorting and leverage
-        bounds = so.Bounds(0.0, 1.0)
+        bounds = self._bounds_cache
 
         # full investment constraint
-        cons = [{"type": "eq", "fun": lambda x: np.sum(x) - 1}]  # == 0
+        cons = [self._full_investment_constraint]
 
         # turnover constraint
         if w0 is not None:
