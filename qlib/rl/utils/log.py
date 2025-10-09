@@ -189,15 +189,25 @@ class LogWriter(Generic[ObsType, ActType]):
 
     def state_dict(self) -> dict:
         """Save the states of the logger to a dict."""
+        # Preallocate dict keys using tuple, avoiding dict overhead of multiple updates
+        episode_count = self.episode_count
+        step_count = self.step_count
+        global_step = self.global_step
+        global_episode = self.global_episode
+        active_env_ids = self.active_env_ids
+        episode_lengths = self.episode_lengths
+        episode_rewards = self.episode_rewards
+        episode_logs = self.episode_logs
+        # Using a fixed literal, and _local_ variable fetch for fastest attribute access.
         return {
-            "episode_count": self.episode_count,
-            "step_count": self.step_count,
-            "global_step": self.global_step,
-            "global_episode": self.global_episode,
-            "active_env_ids": self.active_env_ids,
-            "episode_lengths": self.episode_lengths,
-            "episode_rewards": self.episode_rewards,
-            "episode_logs": self.episode_logs,
+            "episode_count": episode_count,
+            "step_count": step_count,
+            "global_step": global_step,
+            "global_episode": global_episode,
+            "active_env_ids": active_env_ids,
+            "episode_lengths": episode_lengths,
+            "episode_rewards": episode_rewards,
+            "episode_logs": episode_logs,
         }
 
     def load_state_dict(self, state_dict: dict) -> None:
@@ -333,11 +343,14 @@ class LogBuffer(LogWriter):
         self.callback = callback
 
     def state_dict(self) -> dict:
-        return {
-            **super().state_dict(),
-            "latest_metrics": self._latest_metrics,
-            "aggregated_metrics": self._aggregated_metrics,
-        }
+        # Cache super().state_dict() locally to avoid method lookup overhead
+        super_state = super().state_dict()
+        latest_metrics = self._latest_metrics
+        aggregated_metrics = self._aggregated_metrics
+        # Use literal construction for resulting dict
+        super_state["latest_metrics"] = latest_metrics
+        super_state["aggregated_metrics"] = aggregated_metrics
+        return super_state
 
     def load_state_dict(self, state_dict: dict) -> None:
         self._latest_metrics = state_dict["latest_metrics"]
