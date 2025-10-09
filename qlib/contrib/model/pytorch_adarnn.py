@@ -744,9 +744,9 @@ def pairwise_dist(X, Y):
     n, d = X.shape
     m, _ = Y.shape
     assert d == Y.shape[1]
-    a = X.unsqueeze(1).expand(n, m, d)
-    b = Y.unsqueeze(0).expand(n, m, d)
-    return torch.pow(a - b, 2).sum(2)
+    # Use broadcasting rather than expand for faster calculation and lower memory usage
+    diff = X[:, None, :] - Y[None, :, :]
+    return torch.pow(diff, 2).sum(2)
 
 
 def pairwise_dist_np(X, Y):
