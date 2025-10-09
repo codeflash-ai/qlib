@@ -692,8 +692,8 @@ class MMD_loss(nn.Module):
 
     @staticmethod
     def linear_mmd(X, Y):
-        delta = X.mean(axis=0) - Y.mean(axis=0)
-        loss = delta.dot(delta.T)
+        delta = torch.mean(X, dim=0) - torch.mean(Y, dim=0)
+        loss = torch.dot(delta, delta)
         return loss
 
     def forward(self, source, target):
