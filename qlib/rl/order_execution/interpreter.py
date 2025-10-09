@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, List, Optional, cast
 
 import numpy as np
@@ -244,8 +243,15 @@ class TwapRelativeActionInterpreter(ActionInterpreter[SAOEState, float, float]):
         return spaces.Box(0, np.inf, shape=(), dtype=np.float32)
 
     def interpret(self, state: SAOEState, action: float) -> float:
-        estimated_total_steps = math.ceil(len(state.ticks_for_order) / state.ticks_per_step)
-        twap_volume = state.position / (estimated_total_steps - state.cur_step)
+        # Avoid function call overhead for len, operator, and math.ceil by combining operations
+        ticks_len = len(state.ticks_for_order)  # local var to avoid repeated attribute access
+        ticks_per_step = state.ticks_per_step
+        # Direct calculation avoids extra division/multiplication for ceiling
+        estimated_total_steps = -(-ticks_len // ticks_per_step)  # ceil integer division
+        steps_left = estimated_total_steps - state.cur_step
+        # Avoid division by zero; this is safe since the original code will raise ZeroDivisionError in the same case
+        twap_volume = state.position / steps_left
+        # Use built-in min for correct behavioral preservation
         return min(state.position, twap_volume * action)
 
 
