@@ -131,10 +131,10 @@ class Attention(nn.Module):
         k = self.k_net(K)
         v = self.v_net(V)
 
-        attn = torch.einsum("ijk,ilk->ijl", q, k)
+        attn = torch.matmul(q, k.transpose(-2, -1))
         attn = attn.to(Q.device)
         attn_prob = torch.softmax(attn, dim=-1)
 
-        attn_vec = torch.einsum("ijk,ikl->ijl", attn_prob, v)
+        attn_vec = torch.matmul(attn_prob, v)
 
         return attn_vec
