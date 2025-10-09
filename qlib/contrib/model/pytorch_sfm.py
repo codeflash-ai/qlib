@@ -74,89 +74,110 @@ class SFM_Model(nn.Module):
 
         self.states = []
 
+        # Cache the float constant tensor for 2 * pi to device.
+        self.two_pi = torch.tensor(2 * np.pi, device=self.device)
+        # Cache the frequency array to device
+        freq_array = np.array([float(ii) / self.freq_dim for ii in range(self.freq_dim)])
+        self.freq_const = torch.tensor(freq_array, device=self.device)
+
+        # Cache tensors for use in init_states (to avoid device/shape overhead)
+        self.reducer_f = torch.zeros((self.hidden_dim, self.freq_dim), device=self.device)
+        self.reducer_p = torch.zeros((self.hidden_dim, self.output_dim), device=self.device)
+        self.init_state_h = torch.zeros(self.hidden_dim, device=self.device)
+
+        # Avoid repeated tensors in get_constants
+        self._const_1_6 = [torch.tensor(1.0, device=self.device) for _ in range(6)]
+        self._const_1_7 = [torch.tensor(1.0, device=self.device) for _ in range(7)]
+
     def forward(self, input):
-        input = input.reshape(len(input), self.input_dim, -1)  # [N, F, T]
-        input = input.permute(0, 2, 1)  # [N, T, F]
+        # [N, F, T] -> [N, T, F]
+        input = input.reshape(len(input), self.input_dim, -1)
+        input = input.permute(0, 2, 1)
         time_step = input.shape[1]
+
+        states = self.states  # avoid attribute lookup in loop
 
         for ts in range(time_step):
             x = input[:, ts, :]
-            if len(self.states) == 0:  # hasn't initialized yet
-                self.init_states(x)
-            self.get_constants(x)
-            p_tm1 = self.states[0]  # noqa: F841
-            h_tm1 = self.states[1]
-            S_re_tm1 = self.states[2]
-            S_im_tm1 = self.states[3]
-            time_tm1 = self.states[4]
-            B_U = self.states[5]
-            B_W = self.states[6]
-            frequency = self.states[7]
+            if len(states) == 0:  # hasn't initialized yet
+                states = self.init_states(x)
+            B_U, B_W, frequency = self.get_constants(x)
 
-            x_i = torch.matmul(x * B_W[0], self.W_i) + self.b_i
-            x_ste = torch.matmul(x * B_W[0], self.W_ste) + self.b_ste
-            x_fre = torch.matmul(x * B_W[0], self.W_fre) + self.b_fre
-            x_c = torch.matmul(x * B_W[0], self.W_c) + self.b_c
-            x_o = torch.matmul(x * B_W[0], self.W_o) + self.b_o
+            p_tm1 = states[0]  # noqa: F841
+            h_tm1 = states[1]
+            S_re_tm1 = states[2]
+            S_im_tm1 = states[3]
+            time_tm1 = states[4]
 
-            i = self.inner_activation(x_i + torch.matmul(h_tm1 * B_U[0], self.U_i))
-            ste = self.inner_activation(x_ste + torch.matmul(h_tm1 * B_U[0], self.U_ste))
-            fre = self.inner_activation(x_fre + torch.matmul(h_tm1 * B_U[0], self.U_fre))
+            x_BW = x * B_W[0]
+            h_B_U = h_tm1 * B_U[0]
 
-            ste = torch.reshape(ste, (-1, self.hidden_dim, 1))
-            fre = torch.reshape(fre, (-1, 1, self.freq_dim))
+            x_i = torch.matmul(x_BW, self.W_i) + self.b_i
+            x_ste = torch.matmul(x_BW, self.W_ste) + self.b_ste
+            x_fre = torch.matmul(x_BW, self.W_fre) + self.b_fre
+            x_c = torch.matmul(x_BW, self.W_c) + self.b_c
+            x_o = torch.matmul(x_BW, self.W_o) + self.b_o
+
+            i = self.inner_activation(x_i + torch.matmul(h_B_U, self.U_i))
+            ste = self.inner_activation(x_ste + torch.matmul(h_B_U, self.U_ste))
+            fre = self.inner_activation(x_fre + torch.matmul(h_B_U, self.U_fre))
+
+            ste = ste.view(-1, self.hidden_dim, 1)
+            fre = fre.view(-1, 1, self.freq_dim)
 
             f = ste * fre
 
-            c = i * self.activation(x_c + torch.matmul(h_tm1 * B_U[0], self.U_c))
+            c = i * self.activation(x_c + torch.matmul(h_B_U, self.U_c))
 
             time = time_tm1 + 1
 
-            omega = torch.tensor(2 * np.pi) * time * frequency
+            # Use pre-cached self.two_pi and frequency tensors where possible
+            omega = self.two_pi * time * frequency
 
             re = torch.cos(omega)
             im = torch.sin(omega)
 
-            c = torch.reshape(c, (-1, self.hidden_dim, 1))
+            c = c.view(-1, self.hidden_dim, 1)
 
             S_re = f * S_re_tm1 + c * re
             S_im = f * S_im_tm1 + c * im
 
             A = torch.square(S_re) + torch.square(S_im)
 
-            A = torch.reshape(A, (-1, self.freq_dim)).float()
+            A = A.view(-1, self.freq_dim).float()
             A_a = torch.matmul(A * B_U[0], self.U_a)
-            A_a = torch.reshape(A_a, (-1, self.hidden_dim))
+            A_a = A_a.view(-1, self.hidden_dim)
             a = self.activation(A_a + self.b_a)
 
-            o = self.inner_activation(x_o + torch.matmul(h_tm1 * B_U[0], self.U_o))
+            o = self.inner_activation(x_o + torch.matmul(h_B_U, self.U_o))
 
             h = o * a
             p = torch.matmul(h, self.W_p) + self.b_p
 
-            self.states = [p, h, S_re, S_im, time, None, None, None]
-        self.states = []
+            states = [p, h, S_re, S_im, time, B_U, B_W, frequency]
+        self.states = []  # match original behavior
         return self.fc_out(p).squeeze()
 
     def init_states(self, x):
-        reducer_f = torch.zeros((self.hidden_dim, self.freq_dim)).to(self.device)
-        reducer_p = torch.zeros((self.hidden_dim, self.output_dim)).to(self.device)
+        # Use preallocated cached tensors to reduce allocation overheads
+        reducer_f = self.reducer_f
+        reducer_p = self.reducer_p
+        init_state_h = self.init_state_h
 
-        init_state_h = torch.zeros(self.hidden_dim).to(self.device)
         init_state_p = torch.matmul(init_state_h, reducer_p)
-
-        init_state = torch.zeros_like(init_state_h).to(self.device)
+        init_state = torch.zeros_like(init_state_h, device=self.device)
         init_freq = torch.matmul(init_state_h, reducer_f)
 
-        init_state = torch.reshape(init_state, (-1, self.hidden_dim, 1))
-        init_freq = torch.reshape(init_freq, (-1, 1, self.freq_dim))
+        init_state = init_state.view(-1, self.hidden_dim, 1)
+        init_freq = init_freq.view(-1, 1, self.freq_dim)
 
         init_state_S_re = init_state * init_freq
         init_state_S_im = init_state * init_freq
 
-        init_state_time = torch.tensor(0).to(self.device)
+        init_state_time = torch.tensor(0, device=self.device)
 
-        self.states = [
+        # Return new state, don't mutate self.states here
+        return [
             init_state_p,
             init_state_h,
             init_state_S_re,
@@ -168,13 +189,12 @@ class SFM_Model(nn.Module):
         ]
 
     def get_constants(self, x):
-        constants = []
-        constants.append([torch.tensor(1.0).to(self.device) for _ in range(6)])
-        constants.append([torch.tensor(1.0).to(self.device) for _ in range(7)])
-        array = np.array([float(ii) / self.freq_dim for ii in range(self.freq_dim)])
-        constants.append(torch.tensor(array).to(self.device))
-
-        self.states[5:] = constants
+        # Use cached constant tensors to avoid recreating on every call
+        constants_B_U = self._const_1_6
+        constants_B_W = self._const_1_7
+        # Reuse pre-cached freq_const tensor for frequency
+        frequency = self.freq_const
+        return constants_B_U, constants_B_W, frequency
 
 
 class SFM(Model):
