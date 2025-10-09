@@ -156,31 +156,28 @@ def init_instance_by_config(
     if isinstance(config, accept_types):
         return config
 
-    if isinstance(config, (str, Path)):
-        if isinstance(config, str):
-            # path like 'file:///<path to pickle file>/obj.pkl'
-            pr = urlparse(config)
-            if pr.scheme == "file":
-                # To enable relative path like file://data/a/b/c.pkl.  pr.netloc will be data
-                path = pr.path
-                if pr.netloc != "":
-                    path = path.lstrip("/")
-
-                pr_path = os.path.join(pr.netloc, path) if bool(pr.path) else pr.netloc
-                with open(os.path.normpath(pr_path), "rb") as f:
-                    return pickle.load(f)
-        else:
-            with config.open("rb") as f:
+    if isinstance(config, str):
+        pr = urlparse(config)
+        if pr.scheme == "file":
+            path = pr.path
+            if pr.netloc != "":
+                path = path.lstrip("/")
+            file_path = os.path.join(pr.netloc, path) if pr.path else pr.netloc
+            with open(file_path, "rb") as f:
                 return pickle.load(f)
+    elif isinstance(config, Path):
+        with config.open("rb") as f:
+            return pickle.load(f)
 
     klass, cls_kwargs = get_callable_kwargs(config, default_module=default_module)
 
     try:
-        return klass(**cls_kwargs, **try_kwargs, **kwargs)
-    except (TypeError,):
-        # TypeError for handling errors like
-        # 1: `XXX() got multiple values for keyword argument 'YYY'`
-        # 2: `XXX() got an unexpected keyword argument 'YYY'
+        # Avoid unnecessary dict merges unless needed
+        if try_kwargs:
+            return klass(**cls_kwargs, **try_kwargs, **kwargs)
+        else:
+            return klass(**cls_kwargs, **kwargs)
+    except TypeError:
         return klass(**cls_kwargs, **kwargs)
 
 
