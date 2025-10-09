@@ -771,12 +771,18 @@ def pa(X, Y):
 
 
 def kl_div(source, target):
-    if len(source) < len(target):
-        target = target[: len(source)]
-    elif len(source) > len(target):
-        source = source[: len(target)]
-    criterion = nn.KLDivLoss(reduction="batchmean")
-    loss = criterion(source.log(), target)
+    # Slice tensors if their lengths do not match
+    source_len = source.size(0)
+    target_len = target.size(0)
+    if source_len != target_len:
+        min_len = min(source_len, target_len)
+        source = source[:min_len]
+        target = target[:min_len]
+    # Cache the criterion instance for performance
+    if not hasattr(kl_div, "_criterion"):
+        kl_div._criterion = nn.KLDivLoss(reduction="batchmean")
+    # Use torch.log instead of Tensor.log() to avoid inplace interaction in autograd
+    loss = kl_div._criterion(torch.log(source), target)
     return loss
 
 
