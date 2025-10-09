@@ -170,7 +170,6 @@ class CurrentStepStateInterpreter(StateInterpreter[SAOEState, CurrentStateObs]):
 
     def __init__(self, max_step: int) -> None:
         super().__init__()
-
         self.max_step = max_step
 
     @property
@@ -186,14 +185,18 @@ class CurrentStepStateInterpreter(StateInterpreter[SAOEState, CurrentStateObs]):
 
     def interpret(self, state: SAOEState) -> CurrentStateObs:
         assert state.cur_step <= self.max_step
-        obs = CurrentStateObs(
-            acquiring=state.order.direction == state.order.BUY,
+
+        # Local bind to minimize repeated attribute lookups
+        o = state.order
+
+        # Inline all attribute accesses and argument passing to minimize lookups
+        return CurrentStateObs(
+            acquiring=(o.direction == o.BUY),
             cur_step=state.cur_step,
             num_step=self.max_step,
-            target=state.order.amount,
+            target=o.amount,
             position=state.position,
         )
-        return obs
 
 
 class CategoricalActionInterpreter(ActionInterpreter[SAOEState, int, float]):
