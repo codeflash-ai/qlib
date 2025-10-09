@@ -676,19 +676,29 @@ class MMD_loss(nn.Module):
 
     @staticmethod
     def guassian_kernel(source, target, kernel_mul=2.0, kernel_num=5, fix_sigma=None):
-        n_samples = int(source.size()[0]) + int(target.size()[0])
+        n_source = int(source.size(0))
+        n_target = int(target.size(0))
+        n_samples = n_source + n_target
         total = torch.cat([source, target], dim=0)
-        total0 = total.unsqueeze(0).expand(int(total.size(0)), int(total.size(0)), int(total.size(1)))
-        total1 = total.unsqueeze(1).expand(int(total.size(0)), int(total.size(0)), int(total.size(1)))
-        L2_distance = ((total0 - total1) ** 2).sum(2)
+
+        # Use broadcasting for efficient pairwise squared Euclidean distance computation
+        total_square = (total ** 2).sum(dim=1, keepdim=True)
+        L2_distance = total_square + total_square.t() - 2.0 * total @ total.t()
+        L2_distance = L2_distance.clamp(min=0)  # Ensure no negative distances due to numerical error
+
         if fix_sigma:
             bandwidth = fix_sigma
         else:
-            bandwidth = torch.sum(L2_distance.data) / (n_samples**2 - n_samples)
+            # Exclude diagonal by subtracting n_samples diagonal elements (all zeros)
+            bandwidth = torch.sum(L2_distance) / (n_samples ** 2 - n_samples)
         bandwidth /= kernel_mul ** (kernel_num // 2)
-        bandwidth_list = [bandwidth * (kernel_mul**i) for i in range(kernel_num)]
-        kernel_val = [torch.exp(-L2_distance / bandwidth_temp) for bandwidth_temp in bandwidth_list]
-        return sum(kernel_val)
+        # Precompute bandwidths
+        kernel_mul_powers = kernel_mul ** torch.arange(0, kernel_num, dtype=L2_distance.dtype, device=L2_distance.device)
+        bandwidth_list = bandwidth * kernel_mul_powers
+
+        # Instead of list comprehension, use stack for efficiency
+        kernel_val = torch.exp(-L2_distance.unsqueeze(0) / bandwidth_list.view(-1, 1, 1))
+        return kernel_val.sum(dim=0)
 
     @staticmethod
     def linear_mmd(X, Y):
