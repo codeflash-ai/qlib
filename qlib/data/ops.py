@@ -1659,9 +1659,10 @@ class OpsWrapper:
             self._ops[_ops_class.__name__] = _ops_class
 
     def __getattr__(self, key):
-        if key not in self._ops:
+        try:
+            return self._ops[key]
+        except KeyError:
             raise AttributeError("The operator [{0}] is not registered".format(key))
-        return self._ops[key]
 
 
 Operators = OpsWrapper()
