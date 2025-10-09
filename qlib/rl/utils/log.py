@@ -379,7 +379,8 @@ class LogBuffer(LogWriter):
 
     def collect_metrics(self) -> dict[str, float]:
         """Retrieve the aggregated metrics of the latest collect."""
-        return {name: value / self.episode_count for name, value in self._aggregated_metrics.items()}
+        ep_count = self.episode_count
+        return {name: value / ep_count for name, value in self._aggregated_metrics.items()}
 
 
 class ConsoleWriter(LogWriter):
