@@ -390,8 +390,8 @@ class IGMTFModel(nn.Module):
 
     def cal_cos_similarity(self, x, y):  # the 2nd dimension of x and y are the same
         xy = x.mm(torch.t(y))
-        x_norm = torch.sqrt(torch.sum(x * x, dim=1)).reshape(-1, 1)
-        y_norm = torch.sqrt(torch.sum(y * y, dim=1)).reshape(-1, 1)
+        x_norm = torch.linalg.norm(x, ord=2, dim=1).reshape(-1, 1)
+        y_norm = torch.linalg.norm(y, ord=2, dim=1).reshape(-1, 1)
         cos_similarity = xy / (x_norm.mm(torch.t(y_norm)) + 1e-6)
         return cos_similarity
 
