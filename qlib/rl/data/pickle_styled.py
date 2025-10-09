@@ -32,6 +32,29 @@ from qlib.backtest.decision import Order, OrderDir
 from qlib.rl.data.base import BaseIntradayBacktestData, BaseIntradayProcessedData, ProcessedDataProvider
 from qlib.typehint import Literal
 
+# Predefine all possible output lists to avoid recreating them on every call.
+# These are returned directly, ensuring maximal efficiency and immutability.
+_processed_data_columns_16: List[str] = [
+    "$open",
+    "$high",
+    "$low",
+    "$close",
+    "$vwap",
+    "$bid",
+    "$ask",
+    "$volume",
+    "$bidV",
+    "$bidV1",
+    "$bidV3",
+    "$bidV5",
+    "$askV",
+    "$askV1",
+    "$askV3",
+    "$askV5",
+]
+_processed_data_columns_6: List[str] = ["$high", "$low", "$open", "$close", "$vwap", "$volume"]
+_processed_data_columns_5: List[str] = ["$high", "$low", "$open", "$close", "$volume"]
+
 DealPriceType = Literal["bid_or_ask", "bid_or_ask_fill", "close"]
 """Several ad-hoc deal price.
 ``bid_or_ask``: If sell, use column ``$bid0``; if buy, use column ``$ask0``.
@@ -42,28 +65,11 @@ DealPriceType = Literal["bid_or_ask", "bid_or_ask_fill", "close"]
 
 def _infer_processed_data_column_names(shape: int) -> List[str]:
     if shape == 16:
-        return [
-            "$open",
-            "$high",
-            "$low",
-            "$close",
-            "$vwap",
-            "$bid",
-            "$ask",
-            "$volume",
-            "$bidV",
-            "$bidV1",
-            "$bidV3",
-            "$bidV5",
-            "$askV",
-            "$askV1",
-            "$askV3",
-            "$askV5",
-        ]
-    if shape == 6:
-        return ["$high", "$low", "$open", "$close", "$vwap", "$volume"]
+        return _processed_data_columns_16
+    elif shape == 6:
+        return _processed_data_columns_6
     elif shape == 5:
-        return ["$high", "$low", "$open", "$close", "$volume"]
+        return _processed_data_columns_5
     raise ValueError(f"Unrecognized data shape: {shape}")
 
 
