@@ -753,11 +753,8 @@ def pairwise_dist_np(X, Y):
     n, d = X.shape
     m, _ = Y.shape
     assert d == Y.shape[1]
-    a = np.expand_dims(X, 1)
-    b = np.expand_dims(Y, 0)
-    a = np.tile(a, (1, m, 1))
-    b = np.tile(b, (n, 1, 1))
-    return np.power(a - b, 2).sum(2)
+    diff = X[:, np.newaxis, :] - Y[np.newaxis, :, :]
+    return np.power(diff, 2).sum(2)
 
 
 def pa(X, Y):
