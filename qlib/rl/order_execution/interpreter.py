@@ -212,9 +212,11 @@ class CategoricalActionInterpreter(ActionInterpreter[SAOEState, int, float]):
 
     def __init__(self, values: int | List[float], max_step: Optional[int] = None) -> None:
         super().__init__()
-
         if isinstance(values, int):
-            values = [i / values for i in range(0, values + 1)]
+            n = values
+            # Use a list comprehension over range, factoring out repeated division for better performance
+            inv_n = 1.0 / n if n != 0 else 0.0
+            values = [i * inv_n for i in range(n + 1)]
         self.action_values = values
         self.max_step = max_step
 
@@ -223,11 +225,17 @@ class CategoricalActionInterpreter(ActionInterpreter[SAOEState, int, float]):
         return spaces.Discrete(len(self.action_values))
 
     def interpret(self, state: SAOEState, action: int) -> float:
-        assert 0 <= action < len(self.action_values)
+        # Minor micro-optimization: cache action_values and use local vars to slightly reduce attribute lookups
+        action_values = self.action_values
+        assert 0 <= action < len(action_values)
         if self.max_step is not None and state.cur_step >= self.max_step - 1:
             return state.position
-        else:
-            return min(state.position, state.order.amount * self.action_values[action])
+        amount = state.order.amount
+        pos = state.position
+        action_value = action_values[action]
+        v = amount * action_value
+        # Use a local conditional expression for min calculation
+        return v if v < pos else pos
 
 
 class TwapRelativeActionInterpreter(ActionInterpreter[SAOEState, float, float]):
