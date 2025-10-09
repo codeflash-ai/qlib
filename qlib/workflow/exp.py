@@ -249,6 +249,7 @@ class MLflowExperiment(Experiment):
         super(MLflowExperiment, self).__init__(id, name)
         self._uri = uri
         self._default_rec_name = "mlflow_recorder"
+        # Only instantiate the MlflowClient once, reuse for search_records
         self._client = mlflow.tracking.MlflowClient(tracking_uri=self._uri)
 
     def __repr__(self):
@@ -315,12 +316,17 @@ class MLflowExperiment(Experiment):
             raise ValueError("No valid recorder has been found, please make sure the input recorder name is correct.")
 
     def search_records(self, **kwargs):
-        filter_string = "" if kwargs.get("filter_string") is None else kwargs.get("filter_string")
-        run_view_type = 1 if kwargs.get("run_view_type") is None else kwargs.get("run_view_type")
-        max_results = 100000 if kwargs.get("max_results") is None else kwargs.get("max_results")
+        # Inline fallbacks for faster lookups (avoid .get() overhead for every key)
+        filter_string = kwargs["filter_string"] if "filter_string" in kwargs else ""
+        run_view_type = kwargs["run_view_type"] if "run_view_type" in kwargs else 1
+        max_results = kwargs["max_results"] if "max_results" in kwargs else 100000
         order_by = kwargs.get("order_by")
 
-        return self._client.search_runs([self.id], filter_string, run_view_type, max_results, order_by)
+        # Only pass 'order_by' if it isn't None for maximal efficiency
+        if order_by is not None:
+            return self._client.search_runs([self.id], filter_string, run_view_type, max_results, order_by)
+        else:
+            return self._client.search_runs([self.id], filter_string, run_view_type, max_results)
 
     def delete_recorder(self, recorder_id=None, recorder_name=None):
         assert (
