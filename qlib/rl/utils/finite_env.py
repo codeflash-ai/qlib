@@ -11,7 +11,19 @@ from __future__ import annotations
 import copy
 import warnings
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Generator, List, Optional, Set, Tuple, Type, Union, cast
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Generator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    Union,
+    cast,
+)
 
 import gym
 import numpy as np
@@ -56,16 +68,34 @@ def fill_invalid(obj: int | float | bool | T) -> T:
 
 
 def is_invalid(arr: int | float | bool | T) -> bool:
-    if isinstance(arr, np.ndarray):
-        if np.issubdtype(arr.dtype, np.floating):
-            return np.isnan(arr).all()
-        return cast(bool, cast(np.ndarray, np.iinfo(arr.dtype).max == arr).all())
-    if isinstance(arr, dict):
-        return all(is_invalid(o) for o in arr.values())
-    if isinstance(arr, (list, tuple)):
-        return all(is_invalid(o) for o in arr)
+    # Fast-path: simple scalars (int, float, bool, np.number) -- avoid repeated np.array creation
     if isinstance(arr, (int, float, bool, np.number)):
-        return is_invalid(np.array(arr))
+        # Convert to numpy array of shape () once, avoid recursion
+        arr_np = np.array(arr)
+        # Now, treat as np.ndarray
+        if np.issubdtype(arr_np.dtype, np.floating):
+            return np.isnan(arr_np).all()
+        return cast(bool, (arr_np == np.iinfo(arr_np.dtype).max).all())
+    # Arrays: optimize floater and integer/bool checks
+    if isinstance(arr, np.ndarray):
+        dt = arr.dtype
+        # np.issubdtype is fast, but cache result
+        if np.issubdtype(dt, np.floating):
+            return np.isnan(arr).all()
+        return cast(bool, (arr == np.iinfo(dt).max).all())
+    # dict: order .values() in list to avoid repeated generator
+    if isinstance(arr, dict):
+        vals = arr.values()
+        # Small optimization: skip recursion if dict is empty
+        if not vals:
+            return True
+        return all(is_invalid(o) for o in vals)
+    # list/tuple: handle empty case without recursing
+    if isinstance(arr, (list, tuple)):
+        if not arr:
+            return True
+        return all(is_invalid(o) for o in arr)
+    # Fallback for non-container types: always True (preserve behavior)
     return True
 
 
@@ -123,7 +153,10 @@ class FiniteVectorEnv(BaseVectorEnv):
     _logger: list[LogWriter]
 
     def __init__(
-        self, logger: LogWriter | list[LogWriter] | None, env_fns: list[Callable[..., gym.Env]], **kwargs: Any
+        self,
+        logger: LogWriter | list[LogWriter] | None,
+        env_fns: list[Callable[..., gym.Env]],
+        **kwargs: Any,
     ) -> None:
         super().__init__(env_fns, **kwargs)
 
