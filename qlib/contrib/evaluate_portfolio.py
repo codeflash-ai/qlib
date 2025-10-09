@@ -97,7 +97,9 @@ def get_position_list_value(positions):
     # return dict for time:position_value
     value_dict = OrderedDict()
     for day, position in positions.items():
-        value = _get_position_value_from_df(evaluate_date=day, position=position, close_data_df=close_data_df)
+        value = _get_position_value_from_df(
+            evaluate_date=day, position=position, close_data_df=close_data_df
+        )
         value_dict[day] = value
     return value_dict
 
@@ -187,7 +189,9 @@ def get_max_drawdown_from_series(r):
     """
     # mdd = ((r.cumsum() - r.cumsum().cummax()) / (1 + r.cumsum().cummax())).min()
 
-    mdd = (((1 + r).cumprod() - (1 + r).cumprod().cummax()) / ((1 + r).cumprod().cummax())).min()
+    mdd = (
+        ((1 + r).cumprod() - (1 + r).cumprod().cummax()) / ((1 + r).cumprod().cummax())
+    ).min()
 
     return mdd
 
@@ -241,4 +245,25 @@ def get_rank_ic(a, b):
 
 
 def get_normal_ic(a, b):
+    # Use numpy.corrcoef for faster computation; fallback to pearsonr for perfect compatibility with nan/constant vector handling
+    a_arr = np.asarray(a)
+    b_arr = np.asarray(b)
+    if (
+        a_arr.shape == b_arr.shape
+        and a_arr.ndim == 1
+        and a_arr.dtype != object
+        and b_arr.dtype != object
+    ):
+        # Fast path for 1d numeric arrays
+        if np.issubdtype(a_arr.dtype, np.number) and np.issubdtype(
+            b_arr.dtype, np.number
+        ):
+            if np.isnan(a_arr).any() or np.isnan(b_arr).any():
+                # Fallback to scipy's nan-handling
+                return pearsonr(a, b)[0]
+            if len(a_arr) < 2:
+                # pearsonr raises ValueError for <2 length, mimic that
+                raise ValueError("x and y must have length at least 2.")
+            v = np.corrcoef(a_arr, b_arr)
+            return v[0, 1]
     return pearsonr(a, b)[0]
