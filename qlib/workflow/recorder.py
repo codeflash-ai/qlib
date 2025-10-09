@@ -465,8 +465,9 @@ class MLflowRecorder(Recorder):
             self.client.delete_tag(self.id, key)
 
     def get_artifact_uri(self):
-        if self.artifact_uri is not None:
-            return self.artifact_uri
+        artifact_uri = self._artifact_uri
+        if artifact_uri is not None:
+            return artifact_uri
         else:
             raise ValueError(
                 "Please make sure the recorder has been created and started properly before getting artifact uri."
