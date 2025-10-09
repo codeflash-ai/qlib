@@ -609,7 +609,9 @@ class SingleData(IndexData):
         dict
             data with the dict format.
         """
-        return dict(zip(self.index, self.data.tolist()))
+        index = self.index.tolist() if hasattr(self.index, "tolist") else self.index
+        data = self.data.tolist() if hasattr(self.data, "tolist") else self.data
+        return dict(zip(index, data))
 
     def to_series(self):
         return pd.Series(self.data, index=self.index)
