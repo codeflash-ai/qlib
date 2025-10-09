@@ -76,15 +76,16 @@ class LogCollector:
         self._logged = {}
 
     def _add_metric(self, name: str, metric: Any, loglevel: int | LogLevel) -> None:
-        if name in self._logged:
+        d = self._logged
+        if name in d:
             raise ValueError(f"A metric with {name} is already added. Please change a name or reset the log collector.")
-        self._logged[name] = (int(loglevel), metric)
+        d[name] = (int(loglevel), metric)
 
     def add_string(self, name: str, string: str, loglevel: int | LogLevel = LogLevel.PERIODIC) -> None:
         """Add a string with name into logged contents."""
         if loglevel < self._min_loglevel:
             return
-        if not isinstance(string, str):
+        if type(string) is not str:
             raise TypeError(f"{string} is not a string.")
         self._add_metric(name, string, loglevel)
 
