@@ -599,8 +599,7 @@ class TransferLoss:
 
 def cosine(source, target):
     source, target = source.mean(), target.mean()
-    cos = nn.CosineSimilarity(dim=0)
-    loss = cos(source, target)
+    loss = F.cosine_similarity(source, target, dim=0)
     return loss.mean()
 
 
