@@ -83,8 +83,9 @@ class LocalformerModel(Model):
         return self.device != torch.device("cpu")
 
     def mse(self, pred, label):
-        loss = (pred.float() - label.float()) ** 2
-        return torch.mean(loss)
+        pred_f = pred if pred.dtype.is_floating_point else pred.float()
+        label_f = label if label.dtype.is_floating_point else label.float()
+        return torch.nn.functional.mse_loss(pred_f, label_f, reduction='mean')
 
     def loss_fn(self, pred, label):
         mask = ~torch.isnan(label)
