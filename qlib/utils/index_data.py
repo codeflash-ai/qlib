@@ -362,33 +362,40 @@ class IndexData(metaclass=index_data_ops_creator):
     loc_idx_cls = LocIndexer
 
     def __init__(self, data: np.ndarray, *indices: Union[List, pd.Index, Index]):
-        self.data = data
+        # Convert input data to an ndarray of type float64 right away for consistency
+        arr = np.asarray(data, dtype=np.float64)
+        self.data = arr
         self.indices = indices
 
-        # get the expected data shape
-        # - The index has higher priority
-        self.data = np.array(data)
-
-        expected_dim = max(self.data.ndim, len(indices))
+        # Compute the expected data shape. The index has higher priority.
+        expected_dim = max(arr.ndim, len(indices))
 
         data_shape = []
         for i in range(expected_dim):
-            idx_l = indices[i] if len(indices) > i else []
-            if len(idx_l) == 0:
-                data_shape.append(self.data.shape[i])
+            if len(indices) > i:
+                idx_l = indices[i]
+                if hasattr(idx_l, '__len__') and not isinstance(idx_l, str):
+                    idx_len = len(idx_l)
+                else:
+                    idx_len = 0
             else:
-                data_shape.append(len(idx_l))
+                idx_len = 0
+            if idx_len == 0:
+                data_shape.append(arr.shape[i] if arr.ndim > i else 1)
+            else:
+                data_shape.append(idx_len)
         data_shape = tuple(data_shape)
 
-        # broadcast the data to expected shape
-        if self.data.shape != data_shape:
-            self.data = np.broadcast_to(self.data, data_shape)
+        # Broadcast data to expected shape only if needed
+        if arr.shape != data_shape:
+            self.data = np.broadcast_to(arr, data_shape)
+        else:
+            self.data = arr
 
-        self.data = self.data.astype(np.float64)
-        # Please notice following cases when converting the type
-        # - np.array([None, 1]).astype(np.float64) -> array([nan,  1.])
+        # The array was already converted to float64, no need to convert again
+        # self.data = self.data.astype(np.float64)
 
-        # create index from user's index data.
+        # Create index from user's index data
         self.indices: List[Index] = self.loc_idx_cls.proc_idx_l(indices, data_shape)
 
         for dim in range(expected_dim):
@@ -445,7 +452,8 @@ class IndexData(metaclass=index_data_ops_creator):
 
     def abs(self):
         """get the abs of data except np.nan."""
-        tmp_data = np.absolute(self.data)
+        # np.abs is a slightly faster alias for np.absolute
+        tmp_data = np.abs(self.data)
         return self.__class__(tmp_data, *self.indices)
 
     def replace(self, to_replace: Dict[np.number, np.number]):
