@@ -14,6 +14,7 @@ from qlib.utils.exceptions import LoadObjectError
 from qlib.workflow import R
 from qlib.workflow.exp import Experiment
 from qlib.workflow.recorder import Recorder
+from collections.abc import Callable
 
 
 class Collector(Serializable):
@@ -66,12 +67,21 @@ class Collector(Serializable):
         """
         if not isinstance(process_list, list):
             process_list = [process_list]
+
+        # Pre-validate processors to capture NotImplementedError early and avoid repeated checks per artifact
+        for process in process_list:
+            if not callable(process):
+                raise NotImplementedError(
+                    f"{type(process)} is not supported in `process_collect`."
+                )
+
+        # Localize frequently used methods to speed up attribute lookups
+        process_sequence = process_list
         result = {}
-        for artifact in collected_dict:
-            value = collected_dict[artifact]
-            for process in process_list:
-                if not callable(process):
-                    raise NotImplementedError(f"{type(process)} is not supported in `process_collect`.")
+        # Use items() to avoid redundant key lookups
+        for artifact, value in collected_dict.items():
+            for process in process_sequence:
+                # No need to check type here; already validated above.
                 value = process(value, *args, **kwargs)
             result[artifact] = value
         return result
@@ -101,7 +111,12 @@ class MergeCollector(Collector):
 
     """
 
-    def __init__(self, collector_dict: Dict[str, Collector], process_list: List[Callable] = [], merge_func=None):
+    def __init__(
+        self,
+        collector_dict: Dict[str, Collector],
+        process_list: List[Callable] = [],
+        merge_func=None,
+    ):
         """
         Init MergeCollector.
 
@@ -181,7 +196,9 @@ class RecorderCollector(Collector):
         self.list_kwargs = list_kwargs
         self.status = status
 
-    def collect(self, artifacts_key=None, rec_filter_func=None, only_exist=True) -> dict:
+    def collect(
+        self, artifacts_key=None, rec_filter_func=None, only_exist=True
+    ) -> dict:
         """
         Collect different artifacts based on recorder after filtering.
 
@@ -215,7 +232,8 @@ class RecorderCollector(Collector):
             rec
             for rec in recs
             if (
-                (self.status is None or rec.status in self.status) and (rec_filter_func is None or rec_filter_func(rec))
+                (self.status is None or rec.status in self.status)
+                and (rec_filter_func is None or rec_filter_func(rec))
             )
         ]
 
@@ -235,7 +253,9 @@ class RecorderCollector(Collector):
                     except LoadObjectError as e:
                         if only_exist:
                             # only collect existing artifact
-                            logger.warning(f"Fail to load {self.artifacts_path[key]} and it is ignored.")
+                            logger.warning(
+                                f"Fail to load {self.artifacts_path[key]} and it is ignored."
+                            )
                             continue
                         raise e
                 # give user some warning if the values are overridden
