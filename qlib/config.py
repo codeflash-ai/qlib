@@ -19,7 +19,7 @@ import logging
 import platform
 import multiprocessing
 from pathlib import Path
-from typing import Callable, Optional, Union
+from typing import Optional, Union
 from typing import TYPE_CHECKING
 
 from qlib.constant import REG_CN, REG_US, REG_TW
@@ -513,9 +513,10 @@ class QlibConfig(Config):
 
     def get_kernels(self, freq: str):
         """get number of processors given frequency"""
-        if isinstance(self["kernels"], Callable):
-            return self["kernels"](freq)
-        return self["kernels"]
+        kernels = self["kernels"]
+        if callable(kernels):
+            return kernels(freq)
+        return kernels
 
     @property
     def registered(self):
