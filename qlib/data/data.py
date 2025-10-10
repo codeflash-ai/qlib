@@ -135,19 +135,32 @@ class CalendarProvider(abc.ABC):
         int
             the index of end time.
         """
-        start_time = pd.Timestamp(start_time)
-        end_time = pd.Timestamp(end_time)
+        # Convert start_time and end_time to pd.Timestamp only if not already such
+        if not isinstance(start_time, pd.Timestamp):
+            start_time = pd.Timestamp(start_time)
+        if not isinstance(end_time, pd.Timestamp):
+            end_time = pd.Timestamp(end_time)
+
         calendar, calendar_index = self._get_calendar(freq=freq, future=future)
-        if start_time not in calendar_index:
-            try:
-                start_time = calendar[bisect.bisect_left(calendar, start_time)]
-            except IndexError as index_e:
+
+        # This is an array of Timestamps (np.object_).
+        # For common repeated lookups, calendar_index is dict: key=Timestamp, value=index
+        # Hot path: checking membership in dict is O(1)
+        st_in_cal = start_time in calendar_index
+        if not st_in_cal:
+            # bisect_left on default np.array does not type-check so is still fast.
+            # Use binary search to find the leftmost not less than start_time
+            idx = bisect.bisect_left(calendar, start_time)
+            if idx >= len(calendar):
                 raise IndexError(
                     "`start_time` uses a future date, if you want to get future trading days, you can use: `future=True`"
-                ) from index_e
+                )
+            start_time = calendar[idx]
         start_index = calendar_index[start_time]
-        if end_time not in calendar_index:
-            end_time = calendar[bisect.bisect_right(calendar, end_time) - 1]
+        et_in_cal = end_time in calendar_index
+        if not et_in_cal:
+            idx = bisect.bisect_right(calendar, end_time) - 1
+            end_time = calendar[idx]
         end_index = calendar_index[end_time]
         return start_time, end_time, start_index, end_index
 
@@ -169,11 +182,12 @@ class CalendarProvider(abc.ABC):
             dict composed by timestamp as key and index as value for fast search.
         """
         flag = f"{freq}_future_{future}"
-        if flag not in H["c"]:
+        calendar_cache = H["c"]
+        if flag not in calendar_cache:
             _calendar = np.array(self.load_calendar(freq, future))
             _calendar_index = {x: i for i, x in enumerate(_calendar)}  # for fast search
-            H["c"][flag] = _calendar, _calendar_index
-        return H["c"][flag]
+            calendar_cache[flag] = (_calendar, _calendar_index)
+        return calendar_cache[flag]
 
     def _uri(self, start_time, end_time, freq, future=False):
         """Get the uri of calendar generation task."""
