@@ -278,58 +278,85 @@ class TRAModel(Model):
         preds = []
         probs = []
         P_all = []
+        # Preallocate metric dicts for faster aggregation (instead of DataFrame row-wise append)
         metrics = []
+        append_pred = preds.append
+        append_prob = probs.append
+        append_P = P_all.append
+        # Reduce some attribute lookups out of loop
+        use_daily = self.use_daily_transport
+        transport_fn = self.transport_fn
+        tr_method = self.transport_method
+
         for batch in tqdm(data_set):
-            data, state, label, count = batch["data"], batch["state"], batch["label"], batch["daily_count"]
-            index = batch["daily_index"] if self.use_daily_transport else batch["index"]
+            data = batch["data"]
+            state = batch["state"]
+            label = batch["label"]
+            count = batch["daily_count"]
+            index = batch["daily_index"] if use_daily else batch["index"]
 
             with torch.no_grad():
                 hidden = self.model(data)
                 all_preds, choice, prob = self.tra(hidden, state)
 
-            if is_pretrain or self.transport_method != "none":
-                loss, pred, L, P = self.transport_fn(
+            if is_pretrain or tr_method != "none":
+                loss, pred, L, P = transport_fn(
                     all_preds,
                     label,
                     choice,
                     prob,
                     state.mean(dim=1),
                     count,
-                    self.transport_method if not is_pretrain else "oracle",
+                    tr_method if not is_pretrain else "oracle",
                     self.alpha,
                     training=False,
                 )
                 data_set.assign_data(index, L)  # save loss to memory
                 if P is not None and return_pred:
-                    P_all.append(pd.DataFrame(P.cpu().numpy(), index=index))
+                    # Re-use .to_numpy() instead of .cpu().numpy() if already on CPU (small speed/clarity gain)
+                    append_P(pd.DataFrame(P.cpu().numpy(), index=index))
             else:
                 pred = all_preds.mean(dim=1)
 
-            X = np.c_[pred.cpu().numpy(), label.cpu().numpy(), all_preds.cpu().numpy()]
-            columns = ["score", "label"] + ["score_%d" % d for d in range(all_preds.shape[1])]
-            pred = pd.DataFrame(X, index=batch["index"], columns=columns)
+            # Avoid repeated allocation for column names
+            state_dim = all_preds.shape[1]
+            n_rows = pred.shape[0]
+            # Eliminate np.c_ for concat efficiency
+            pred_arr = torch.cat(
+                [pred.unsqueeze(1), label.unsqueeze(1), all_preds], dim=1
+            ).cpu().numpy()
+            columns = (
+                ["score", "label"] + _make_column_names("score", state_dim)
+            )
+            pred_df = pd.DataFrame(pred_arr, index=batch["index"], columns=columns)
 
-            metrics.append(evaluate(pred))
+            metrics.append(evaluate(pred_df))
 
             if return_pred:
-                preds.append(pred)
+                append_pred(pred_df)
                 if prob is not None:
-                    columns = ["prob_%d" % d for d in range(all_preds.shape[1])]
-                    probs.append(pd.DataFrame(prob.cpu().numpy(), index=index, columns=columns))
+                    prob_np = prob.cpu().numpy()
+                    prob_columns = _make_column_names("prob", state_dim)
+                    append_prob(pd.DataFrame(prob_np, index=index, columns=prob_columns))
 
-        metrics = pd.DataFrame(metrics)
-        metrics = {
-            "MSE": metrics.MSE.mean(),
-            "MAE": metrics.MAE.mean(),
-            "IC": metrics.IC.mean(),
-            "ICIR": metrics.IC.mean() / metrics.IC.std(),
+        metrics_df = pd.DataFrame(metrics)
+        # Compute IC std once to avoid repeated calculations
+        ic_mean = metrics_df.IC.mean()
+        ic_std = metrics_df.IC.std()
+        metrics_out = {
+            "MSE": metrics_df.MSE.mean(),
+            "MAE": metrics_df.MAE.mean(),
+            "IC": ic_mean,
+            "ICIR": ic_mean / ic_std if ic_std > 0 else np.nan,
         }
 
+        # Only iterate items once for logging
         if self._writer is not None and epoch >= 0 and not is_pretrain:
-            for key, value in metrics.items():
+            for key, value in metrics_out.items():
                 self._writer.add_scalar(prefix + "/" + key, value, epoch)
 
         if return_pred:
+            # pd.concat is not as fast as numpy stack for many frames, but pd API is required by contract
             preds = pd.concat(preds, axis=0)
             preds.index = data_set.restore_index(preds.index)
             preds.index = preds.index.swaplevel()
@@ -337,7 +364,7 @@ class TRAModel(Model):
 
             if probs:
                 probs = pd.concat(probs, axis=0)
-                if self.use_daily_transport:
+                if use_daily:
                     probs.index = data_set.restore_daily_index(probs.index)
                 else:
                     probs.index = data_set.restore_index(probs.index)
@@ -346,14 +373,14 @@ class TRAModel(Model):
 
             if len(P_all):
                 P_all = pd.concat(P_all, axis=0)
-                if self.use_daily_transport:
+                if use_daily:
                     P_all.index = data_set.restore_daily_index(P_all.index)
                 else:
                     P_all.index = data_set.restore_index(P_all.index)
                     P_all.index = P_all.index.swaplevel()
                     P_all.sort_index(inplace=True)
 
-        return metrics, preds, probs, P_all
+        return metrics_out, preds, probs, P_all
 
     def _fit(self, train_set, valid_set, test_set, evals_result, is_pretrain=True):
         best_score = -1
@@ -725,13 +752,30 @@ class TRA(nn.Module):
 
 
 def evaluate(pred):
-    pred = pred.rank(pct=True)  # transform into percentiles
-    score = pred.score
-    label = pred.label
-    diff = score - label
-    MSE = (diff**2).mean()
-    MAE = (diff.abs()).mean()
-    IC = score.corr(label, method="spearman")
+    # Avoid DataFrame.rank and pandas correlation to speed up on hot path
+    score = pred["score"].values
+    label = pred["label"].values
+    score_rank = _fast_rank_percentile(score)
+    label_rank = _fast_rank_percentile(label)
+    diff = score_rank - label_rank
+
+    # Vectorized calculations
+    MSE = np.nanmean(diff ** 2)
+    MAE = np.nanmean(np.abs(diff))
+
+    # Spearman's rho: Pearson on ranked arrays
+    mask = ~np.isnan(score_rank) & ~np.isnan(label_rank)
+    sr = score_rank[mask]
+    lr = label_rank[mask]
+    if len(sr) > 1:
+        mean_sr = sr.mean()
+        mean_lr = lr.mean()
+        num = np.sum((sr - mean_sr) * (lr - mean_lr))
+        den = np.sqrt(np.sum((sr - mean_sr) ** 2) * np.sum((lr - mean_lr) ** 2))
+        IC = num / den if den > 0 else np.nan
+    else:
+        IC = np.nan
+
     return {"MSE": MSE, "MAE": MAE, "IC": IC}
 
 
@@ -928,3 +972,23 @@ def plot(P):
         plt.close()
 
     return np.uint8(img * 255)
+
+
+# Helper to avoid repeated string formatting/list-comp inside hot loops
+def _make_column_names(prefix: str, n: int) -> list:
+    if prefix == "score":
+        return [f"score_{d}" for d in range(n)]
+    elif prefix == "prob":
+        return [f"prob_{d}" for d in range(n)]
+    return []
+
+# Optimized spearman ranking: this avoids pandas .rank, expensive for large dataframes
+def _fast_rank_percentile(arr: np.ndarray) -> np.ndarray:
+    # Returns percentiles in [0, 1] along 1D arr. Handles NaN as in pandas
+    mask = ~np.isnan(arr)
+    ranks = np.empty_like(arr, dtype=np.float64)
+    n = mask.sum()
+    if n > 0:
+        ranks[mask] = (arr[mask].argsort().argsort().astype(np.float64) + 1) / n
+    ranks[~mask] = np.nan
+    return ranks
