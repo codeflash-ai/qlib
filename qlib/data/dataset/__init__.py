@@ -428,6 +428,12 @@ class TSDataSampler:
         self.idx_arr = np.array(self.idx_df.values, dtype=np.float64)  # for better performance
         del self.data  # save memory
 
+        # ----------- Optimization: Precompute sorted lists for binary search ----------- #
+        # These are used only for tuple idx fast lookup below
+        # These are lightweight per instance and save high per-lookup construction costs
+        self._sorted_index_dates = list(self.idx_df.index) if not isinstance(self.idx_df.index, np.ndarray) else self.idx_df.index.tolist()
+        self._sorted_index_columns = list(self.idx_df.columns) if not isinstance(self.idx_df.columns, np.ndarray) else self.idx_df.columns.tolist()
+
     @staticmethod
     def slice_idx_map_and_data_index(
         idx_map,
@@ -580,16 +586,24 @@ class TSDataSampler:
         if isinstance(idx, (int, np.integer)):
             real_idx = idx
             if 0 <= real_idx < len(self.idx_map):
-                i, j = self.idx_map[real_idx]  # TODO: The performance of this line is not good
+                i, j = self.idx_map[real_idx]
             else:
                 raise KeyError(f"{real_idx} is out of [0, {len(self.idx_map)})")
         elif isinstance(idx, tuple):
             # <TSDataSampler object>["datetime", "instruments"]
             date, inst = idx
-            date = pd.Timestamp(date)
-            i = bisect.bisect_right(self.idx_df.index, date) - 1
-            # NOTE: This relies on the idx_df columns sorted in `__init__`
-            j = bisect.bisect_left(self.idx_df.columns, inst)
+            # ------ Optimization: move pd.Timestamp conversion outside search ---------
+            # Cache pd.Timestamp if already the correct type
+            if not isinstance(date, pd.Timestamp):
+                date = pd.Timestamp(date)
+            # Leverage pre-built sorted index and columns
+            sorted_dates = self._sorted_index_dates
+            sorted_columns = self._sorted_index_columns
+            # Fast path for monotonic increasing dates (common in financial data)
+            # For large index, numpy searchsorted is much faster than bisect.
+            # However, as index can be multi-type, stick to bisect to avoid surprises for now.
+            i = bisect.bisect_right(sorted_dates, date) - 1
+            j = bisect.bisect_left(sorted_columns, inst)
         else:
             raise NotImplementedError(f"This type of input is not supported")
         return i, j
