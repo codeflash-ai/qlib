@@ -111,17 +111,29 @@ class SAOEStateAdapter:
         self.data_granularity = data_granularity
         assert self.ticks_per_step % self.data_granularity == 0
 
+        # Cache ticks_index and related values for faster access in _next_time
+        self._ticks_index = self.backtest_data.ticks_index
+        self._ticks_index_len = len(self._ticks_index)
+        self._order_end_time = self.order.end_time
+        self._step_per_granularity = self.ticks_per_step // self.data_granularity
+
     def _next_time(self) -> pd.Timestamp:
-        current_loc = self.backtest_data.ticks_index.get_loc(self.cur_time)
-        next_loc = current_loc + (self.ticks_per_step // self.data_granularity)
-        next_loc = next_loc - next_loc % (self.ticks_per_step // self.data_granularity)
-        if (
-            next_loc < len(self.backtest_data.ticks_index)
-            and self.backtest_data.ticks_index[next_loc] < self.order.end_time
-        ):
-            return self.backtest_data.ticks_index[next_loc]
-        else:
-            return self.order.end_time
+        # Use cached attributes to avoid repeated attribute access and computation
+        ticks_index = self._ticks_index
+        cur_time = self.cur_time
+        step_size = self._step_per_granularity
+        order_end_time = self._order_end_time
+        ticks_index_len = self._ticks_index_len
+
+        # Avoid repeated recomputation
+        current_loc = ticks_index.get_loc(cur_time)
+        next_loc = current_loc + step_size
+        next_loc = next_loc - (next_loc % step_size)
+        if next_loc < ticks_index_len:
+            next_time = ticks_index[next_loc]
+            if next_time < order_end_time:
+                return next_time
+        return order_end_time
 
     def update(
         self,
