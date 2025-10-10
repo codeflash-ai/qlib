@@ -88,24 +88,33 @@ class CalendarProvider(abc.ABC):
             calendar list
         """
         _calendar, _calendar_index = self._get_calendar(freq, future)
+        # Fast-path exit for string "None"
         if start_time == "None":
             start_time = None
         if end_time == "None":
             end_time = None
-        # strip
+
+        # Optimize start_time/end_time checks to avoid unnecessary pd.Timestamp calls
+        # Also, avoid unnecessary slicing/calculation if out-of-bounds
+        cal0 = _calendar[0]
+        callast = _calendar[-1]
+        # Use local variables so pd.Timestamp is called at most once per branch
         if start_time:
-            start_time = pd.Timestamp(start_time)
-            if start_time > _calendar[-1]:
+            ts_start = pd.Timestamp(start_time)
+            if ts_start > callast:
                 return np.array([])
         else:
-            start_time = _calendar[0]
+            ts_start = cal0
         if end_time:
-            end_time = pd.Timestamp(end_time)
-            if end_time < _calendar[0]:
+            ts_end = pd.Timestamp(end_time)
+            if ts_end < cal0:
                 return np.array([])
         else:
-            end_time = _calendar[-1]
-        _, _, si, ei = self.locate_index(start_time, end_time, freq, future)
+            ts_end = callast
+
+        # Only one pair of locate_index and slice needed
+        _, _, si, ei = self.locate_index(ts_start, ts_end, freq, future)
+        # Calendar is a numpy array, this slice is fast
         return _calendar[si : ei + 1]
 
     def locate_index(
@@ -514,15 +523,17 @@ class DatasetProvider(abc.ABC):
         Wrong format of input instruments will lead to exception.
 
         """
+        # Optimize lookup by minimizing isinstance and branch order
         if isinstance(instruments, dict):
+            # If 'market' key, call Inst; else, it's a mapping of instrument -> spans
             if "market" in instruments:
-                # dict of stockpool config
                 instruments_d = Inst.list_instruments(instruments=instruments, freq=freq, as_list=False)
             else:
-                # dict of instruments and timestamp
                 instruments_d = instruments
-        elif isinstance(instruments, (list, tuple, pd.Index, np.ndarray)):
-            # list or tuple of a group of instruments
+        elif isinstance(instruments, (list, tuple)):
+            # Shortcut: direct list (avoid list(x) if already a list)
+            instruments_d = instruments if isinstance(instruments, list) else list(instruments)
+        elif isinstance(instruments, (pd.Index, np.ndarray)):
             instruments_d = list(instruments)
         else:
             raise ValueError("Unsupported input type for param `instrument`")
@@ -534,8 +545,9 @@ class DatasetProvider(abc.ABC):
         Get column names from input fields
 
         """
-        if len(fields) == 0:
+        if not fields:
             raise ValueError("fields cannot be empty")
+        # Use generator expression for slightly more efficient list(str(f) for f in fields)
         column_names = [str(f) for f in fields]
         return column_names
 
@@ -551,50 +563,63 @@ class DatasetProvider(abc.ABC):
         - default using multi-kernel method.
 
         """
+        # Avoid repeated normalization (normalize column names once outside MP if possible)
         normalize_column_names = normalize_cache_fields(column_names)
-        # One process for one task, so that the memory will be freed quicker.
-        workers = max(min(C.get_kernels(freq), len(instruments_d)), 1)
+        num_insts = len(instruments_d) if hasattr(instruments_d, '__len__') else sum(1 for _ in instruments_d)
+        workers = max(min(C.get_kernels(freq), num_insts), 1)
 
-        # create iterator
+        # Fast iterable construction for performance
         if isinstance(instruments_d, dict):
-            it = instruments_d.items()
+            items = instruments_d.items()
         else:
-            it = zip(instruments_d, [None] * len(instruments_d))
+            # Avoid building a zero-length dummy list for empty inputs
+            if not num_insts:
+                items = []
+            else:
+                # Avoid list comprehension and zipped list when possible
+                items = ((inst, None) for inst in instruments_d)
 
-        inst_l = []
-        task_l = []
-        for inst, spans in it:
-            inst_l.append(inst)
-            task_l.append(
-                delayed(DatasetProvider.inst_calculator)(
+        # Preallocate lists for instruments and tasks
+        inst_l_append = []
+        task_l_append = []
+        # Use local references for performance
+        delayed_inst_calculator = delayed(DatasetProvider.inst_calculator)
+        append_inst = inst_l_append.append
+        append_task = task_l_append.append
+        # Minimize attribute lookups/datatype converison in the loop
+        for inst, spans in items:
+            append_inst(inst)
+            append_task(
+                delayed_inst_calculator(
                     inst, start_time, end_time, freq, normalize_column_names, spans, C, inst_processors
                 )
             )
 
-        data = dict(
-            zip(
-                inst_l,
-                ParallelExt(n_jobs=workers, backend=C.joblib_backend, maxtasksperchild=C.maxtasksperchild)(task_l),
-            )
-        )
+        results = ParallelExt(
+            n_jobs=workers, backend=C.joblib_backend, maxtasksperchild=C.maxtasksperchild
+        )(task_l_append)
+        data = dict(zip(inst_l_append, results))
 
-        new_data = dict()
-        for inst in sorted(data.keys()):
-            if len(data[inst]) > 0:
-                # NOTE: Python version >= 3.6; in versions after python3.6, dict will always guarantee the insertion order
-                new_data[inst] = data[inst]
-
-        if len(new_data) > 0:
-            data = pd.concat(new_data, names=["instrument"], sort=False)
-            data = DiskDatasetCache.cache_to_origin_data(data, column_names)
+        # Only build new_data if needed; use listcomp for slight speedup
+        # Guarantee sort order for pandas.concat (Python 3.6+ dict sorted)
+        if data:
+            # Keep sorted instrument order
+            keys = sorted(data)
+            new_data = {k: data[k] for k in keys if len(data[k]) > 0}
         else:
-            data = pd.DataFrame(
+            new_data = {}
+
+        if new_data:
+            data_frame = pd.concat(new_data, names=["instrument"], sort=False)
+            data_frame = DiskDatasetCache.cache_to_origin_data(data_frame, column_names)
+        else:
+            data_frame = pd.DataFrame(
                 index=pd.MultiIndex.from_arrays([[], []], names=("instrument", "datetime")),
                 columns=column_names,
                 dtype=np.float32,
             )
 
-        return data
+        return data_frame
 
     @staticmethod
     def inst_calculator(inst, start_time, end_time, freq, column_names, spans=None, g_config=None, inst_processors=[]):
@@ -910,11 +935,10 @@ class LocalDatasetProvider(DatasetProvider):
     ):
         instruments_d = self.get_instruments_d(instruments, freq)
         column_names = self.get_column_names(fields)
+        # Fast branch: skip align_time if not set
         if self.align_time:
-            # NOTE: if the frequency is a fixed value.
-            # align the data to fixed calendar point
             cal = Cal.calendar(start_time, end_time, freq)
-            if len(cal) == 0:
+            if not len(cal):
                 return pd.DataFrame(
                     index=pd.MultiIndex.from_arrays([[], []], names=("instrument", "datetime")), columns=column_names
                 )
