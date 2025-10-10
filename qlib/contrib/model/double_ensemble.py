@@ -42,16 +42,13 @@ class DEnsembleModel(Model, FeatureInt):
         self.bins_sr = bins_sr
         self.bins_fs = bins_fs
         self.decay = decay
-        if sample_ratios is None:  # the default values for sample_ratios
-            sample_ratios = [0.8, 0.7, 0.6, 0.5, 0.4]
-        if sub_weights is None:  # the default values for sub_weights
-            sub_weights = [1] * self.num_models
-        if not len(sample_ratios) == bins_fs:
+        # Direct assignment to avoid unnecessary list operations if arguments are already provided
+        self.sample_ratios = sample_ratios if sample_ratios is not None else [0.8, 0.7, 0.6, 0.5, 0.4]
+        self.sub_weights = sub_weights if sub_weights is not None else [1] * self.num_models
+        if not len(self.sample_ratios) == bins_fs:
             raise ValueError("The length of sample_ratios should be equal to bins_fs.")
-        self.sample_ratios = sample_ratios
-        if not len(sub_weights) == num_models:
+        if not len(self.sub_weights) == num_models:
             raise ValueError("The length of sub_weights should be equal to num_models.")
-        self.sub_weights = sub_weights
         self.epochs = epochs
         self.logger = get_module_logger("DEnsembleModel")
         self.logger.info("Double Ensemble Model...")
@@ -219,8 +216,10 @@ class DEnsembleModel(Model, FeatureInt):
         return pd.Index(set(res_feat))
 
     def get_loss(self, label, pred):
+        # Use direct multiplication for the common MSE case for small speedup
         if self.loss == "mse":
-            return (label - pred) ** 2
+            diff = label - pred
+            return diff * diff
         else:
             raise ValueError("not implemented yet")
 
