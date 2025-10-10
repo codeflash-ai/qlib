@@ -446,23 +446,34 @@ class ConsoleWriter(LogWriter):
             self.console_logger.info(self.generate_log_message(logs))
 
     def generate_log_message(self, logs: Dict[str, float]) -> str:
-        if self.prefix:
-            msg_prefix = self.prefix + " "
-        else:
-            msg_prefix = ""
+        # Optimize prefix construction and string concatenation
+        msg_prefix = self.prefix
+        if msg_prefix:
+            msg_prefix += " "
         if self.total_episodes is None:
-            msg_prefix += "[Step {" + self.counter_format + "}]"
+            msg_prefix += f"[Step {{{self.counter_format}}}]"
         else:
-            msg_prefix += "[{" + self.counter_format + "}/" + str(self.total_episodes) + "]"
+            msg_prefix += f"[{{{self.counter_format}}}/{self.total_episodes}]"
         msg_prefix = msg_prefix.format(self.episode_count)
 
-        msg = ""
-        for name, value in logs.items():
-            # Double-space as delimiter
-            format_template = r"  {} {" + self.float_format + "} ({" + self.float_format + "})"
-            msg += format_template.format(name, value, self.metric_sums[name] / self.metric_counts[name])
+        # Pre-format message parts using a list for fast joining
+        # Prepare the format template only once
+        # Avoid repeated division by using local references
+        metric_sums = self.metric_sums
+        metric_counts = self.metric_counts
+        float_fmt = self.float_format
+        format_template = f"  {{}} {{{float_fmt}}} ({{{float_fmt}}})"
+        msg_parts = [
+            format_template.format(
+                name,
+                value,
+                metric_sums[name] / metric_counts[name]
+            )
+            for name, value in logs.items()
+        ]
 
-        msg = msg_prefix + " " + msg
+        # Use str.join for better performance than += for growing strings
+        msg = msg_prefix + " " + "".join(msg_parts)
 
         return msg
 
