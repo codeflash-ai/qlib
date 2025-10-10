@@ -62,7 +62,7 @@ QSETTINGS = QSettings()
 
 class Config:
     def __init__(self, default_conf):
-        self.__dict__["_default_config"] = copy.deepcopy(default_conf)  # avoiding conflicts with __getattr__
+        self.__dict__["_default_config"] = default_conf  # avoiding conflicts with __getattr__
         self.reset()
 
     def __getitem__(self, key):
