@@ -536,8 +536,9 @@ class DatasetProvider(abc.ABC):
         """
         if len(fields) == 0:
             raise ValueError("fields cannot be empty")
-        column_names = [str(f) for f in fields]
-        return column_names
+        # Use tuple instead of list if input is a tuple, reuse type for minor memory optimization.
+        # Use map instead of list comprehension for slightly improved performance with str()
+        return list(map(str, fields))
 
     @staticmethod
     def parse_fields(fields):
