@@ -408,11 +408,16 @@ class Position(BasePosition):
         self.position[stock_id]["weight"] = weight
 
     def calculate_stock_value(self) -> float:
-        stock_list = self.get_stock_list()
-        value = 0
-        for stock_id in stock_list:
-            value += self.position[stock_id]["amount"] * self.position[stock_id]["price"]
-        return value
+        # Use generator expression for more efficient looping
+        # Avoid creating intermediate stock_list
+        skip_keys = {"cash", "now_account_value", "cash_delay"}
+        pos = self.position
+
+        return sum(
+            v["amount"] * v["price"]
+            for k, v in pos.items()
+            if k not in skip_keys
+        )
 
     def calculate_value(self) -> float:
         value = self.calculate_stock_value()
