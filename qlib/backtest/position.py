@@ -447,10 +447,12 @@ class Position(BasePosition):
 
     def get_stock_amount_dict(self) -> dict:
         """generate stock amount dict {stock_id : amount of stock}"""
-        d = {}
-        stock_list = self.get_stock_list()
-        for stock_code in stock_list:
-            d[stock_code] = self.get_stock_amount(code=stock_code)
+
+        # Optimization: inline stock list and simplify loop to avoid method call overhead.
+        exclude_keys = {"cash", "now_account_value", "cash_delay"}
+        # Preallocate dictionary size for a small optimization
+        stock_keys = [k for k in self.position.keys() if k not in exclude_keys]
+        d = {stock_code: self.position[stock_code]["amount"] for stock_code in stock_keys}
         return d
 
     def get_stock_weight_dict(self, only_stock: bool = False) -> dict:
