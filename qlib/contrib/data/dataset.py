@@ -16,9 +16,10 @@ device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def _to_tensor(x):
-    if not isinstance(x, torch.Tensor):
-        return torch.tensor(x, dtype=torch.float, device=device)  # pylint: disable=E1101
-    return x
+    if isinstance(x, torch.Tensor):
+        return x
+    # If x is already a numpy array with appropriate type, this avoids extra copying
+    return torch.as_tensor(x, dtype=torch.float, device=device)  # pylint: disable=E1101
 
 
 def _create_ts_slices(index, seq_len):
