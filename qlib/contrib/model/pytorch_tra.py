@@ -738,19 +738,12 @@ def evaluate(pred):
 def shoot_infs(inp_tensor):
     """Replaces inf by maximum of tensor"""
     mask_inf = torch.isinf(inp_tensor)
-    ind_inf = torch.nonzero(mask_inf, as_tuple=False)
-    if len(ind_inf) > 0:
-        for ind in ind_inf:
-            if len(ind) == 2:
-                inp_tensor[ind[0], ind[1]] = 0
-            elif len(ind) == 1:
-                inp_tensor[ind[0]] = 0
+    if mask_inf.any():
+        # Set all infs to 0 in a single operation for better performance
+        inp_tensor = inp_tensor.clone()
+        inp_tensor[mask_inf] = 0
         m = torch.max(inp_tensor)
-        for ind in ind_inf:
-            if len(ind) == 2:
-                inp_tensor[ind[0], ind[1]] = m
-            elif len(ind) == 1:
-                inp_tensor[ind[0]] = m
+        inp_tensor[mask_inf] = m
     return inp_tensor
 
 
