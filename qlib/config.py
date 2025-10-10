@@ -69,10 +69,10 @@ class Config:
         return self.__dict__["_config"][key]
 
     def __getattr__(self, attr):
-        if attr in self.__dict__["_config"]:
+        try:
             return self.__dict__["_config"][attr]
-
-        raise AttributeError(f"No such `{attr}` in self._config")
+        except KeyError:
+            raise AttributeError(f"No such `{attr}` in self._config")
 
     def get(self, key, default=None):
         return self.__dict__["_config"].get(key, default)
