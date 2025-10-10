@@ -740,17 +740,15 @@ def shoot_infs(inp_tensor):
     mask_inf = torch.isinf(inp_tensor)
     ind_inf = torch.nonzero(mask_inf, as_tuple=False)
     if len(ind_inf) > 0:
-        for ind in ind_inf:
-            if len(ind) == 2:
-                inp_tensor[ind[0], ind[1]] = 0
-            elif len(ind) == 1:
-                inp_tensor[ind[0]] = 0
+        if inp_tensor.dim() == 2:
+            inp_tensor[ind_inf[:, 0], ind_inf[:, 1]] = 0
+        elif inp_tensor.dim() == 1:
+            inp_tensor[ind_inf[:, 0]] = 0
         m = torch.max(inp_tensor)
-        for ind in ind_inf:
-            if len(ind) == 2:
-                inp_tensor[ind[0], ind[1]] = m
-            elif len(ind) == 1:
-                inp_tensor[ind[0]] = m
+        if inp_tensor.dim() == 2:
+            inp_tensor[ind_inf[:, 0], ind_inf[:, 1]] = m
+        elif inp_tensor.dim() == 1:
+            inp_tensor[ind_inf[:, 0]] = m
     return inp_tensor
 
 
