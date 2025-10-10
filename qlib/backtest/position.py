@@ -408,10 +408,12 @@ class Position(BasePosition):
         self.position[stock_id]["weight"] = weight
 
     def calculate_stock_value(self) -> float:
-        stock_list = self.get_stock_list()
+        # Optimization: Avoid list(set(...)) construction, and iterate only over relevant items
+        # This is safe because all non-stock keys are known ('cash', 'now_account_value', 'cash_delay')
         value = 0
-        for stock_id in stock_list:
-            value += self.position[stock_id]["amount"] * self.position[stock_id]["price"]
+        for stock_id, data in self.position.items():
+            if stock_id not in {"cash", "now_account_value", "cash_delay"}:
+                value += data["amount"] * data["price"]
         return value
 
     def calculate_value(self) -> float:
@@ -466,9 +468,13 @@ class Position(BasePosition):
         else:
             position_value = self.calculate_value()
         d = {}
-        stock_list = self.get_stock_list()
-        for stock_code in stock_list:
-            d[stock_code] = self.position[stock_code]["amount"] * self.position[stock_code]["price"] / position_value
+
+        # Use local for frequently accessed value and localize commonly used fields
+        position_local = self.position
+        div = position_value
+        for stock_id, data in position_local.items():
+            if stock_id not in {"cash", "now_account_value", "cash_delay"}:
+                d[stock_id] = data["amount"] * data["price"] / div
         return d
 
     def add_count_all(self, bar: str) -> None:
