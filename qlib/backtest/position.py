@@ -265,10 +265,15 @@ class Position(BasePosition):
         # NOTE: The position dict must be copied!!!
         # Otherwise the initial value
         self.init_cash = cash
-        self.position = position_dict.copy()
-        for stock, value in self.position.items():
-            if isinstance(value, int):
-                self.position[stock] = {"amount": value}
+        # Avoid repeated global dict usage
+        self.position = position_dict.copy() if position_dict else {}
+
+        # Efficiently update all int values to {"amount": value}
+        # Avoids multiple lookups and mutation during iteration
+        int_items = [stock for stock, value in self.position.items() if isinstance(value, int)]
+        for stock in int_items:
+            self.position[stock] = {"amount": self.position[stock]}
+
         self.position["cash"] = cash
 
         # If the stock price information is missing, the account value will not be calculated temporarily
@@ -409,13 +414,16 @@ class Position(BasePosition):
 
     def calculate_stock_value(self) -> float:
         stock_list = self.get_stock_list()
-        value = 0
-        for stock_id in stock_list:
-            value += self.position[stock_id]["amount"] * self.position[stock_id]["price"]
-        return value
+        # Use local variable lookup and sum with generator for faster evaluation
+        position = self.position
+        return sum(
+            position[stock_id]["amount"] * position[stock_id]["price"]
+            for stock_id in stock_list
+        )
 
     def calculate_value(self) -> float:
         value = self.calculate_stock_value()
+        # Use .get for 'cash_delay' and avoid lookups
         value += self.position["cash"] + self.position.get("cash_delay", 0.0)
         return value
 
