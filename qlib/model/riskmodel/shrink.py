@@ -174,8 +174,10 @@ class ShrinkCovEstimator(RiskModel):
             alpha = A / B
         where `n`, `p` are the dim of observations and variables respectively.
         """
-        trS2 = np.sum(S**2)
-        tr2S = np.trace(S) ** 2
+        # Use np.einsum for efficient computation of sum of elementwise squares
+        trS2 = np.einsum('ij,ij->', S, S)
+        trS = np.trace(S)
+        tr2S = trS * trS
 
         n, p = X.shape
 
