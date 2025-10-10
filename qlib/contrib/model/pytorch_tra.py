@@ -775,10 +775,13 @@ def loss_fn(pred, label):
 def minmax_norm(x):
     xmin = x.min(dim=-1, keepdim=True).values
     xmax = x.max(dim=-1, keepdim=True).values
-    mask = (xmin == xmax).squeeze()
-    x = (x - xmin) / (xmax - xmin + EPS)
-    x[mask] = 1
-    return x
+    # Avoid squeeze: work with mask shape same as x for faster indexing.
+    eq_mask = (xmin == xmax)
+    # Out-of-place ops to avoid extra mem copies
+    normed = (x - xmin) / (xmax - xmin + EPS)
+    # Use masked_fill for efficient assignment
+    normed = normed.masked_fill(eq_mask, 1)
+    return normed
 
 
 def transport_sample(all_preds, label, choice, prob, hist_loss, count, transport_method, alpha, training=False):
