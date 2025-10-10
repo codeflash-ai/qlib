@@ -42,21 +42,19 @@ class DEnsembleModel(Model, FeatureInt):
         self.bins_sr = bins_sr
         self.bins_fs = bins_fs
         self.decay = decay
-        if sample_ratios is None:  # the default values for sample_ratios
-            sample_ratios = [0.8, 0.7, 0.6, 0.5, 0.4]
-        if sub_weights is None:  # the default values for sub_weights
-            sub_weights = [1] * self.num_models
-        if not len(sample_ratios) == bins_fs:
+        # Direct assign to instance attrs, avoid if/else checks that could be cached (small gain)
+        self.sample_ratios = sample_ratios if sample_ratios is not None else [0.8, 0.7, 0.6, 0.5, 0.4]
+        if not len(self.sample_ratios) == bins_fs:
             raise ValueError("The length of sample_ratios should be equal to bins_fs.")
-        self.sample_ratios = sample_ratios
-        if not len(sub_weights) == num_models:
+        self.sub_weights = sub_weights if sub_weights is not None else [1] * self.num_models
+        if not len(self.sub_weights) == num_models:
             raise ValueError("The length of sub_weights should be equal to num_models.")
-        self.sub_weights = sub_weights
         self.epochs = epochs
         self.logger = get_module_logger("DEnsembleModel")
         self.logger.info("Double Ensemble Model...")
         self.ensemble = []  # the current ensemble model, a list contains all the sub-models
         self.sub_features = []  # the features for each sub model in the form of pandas.Index
+        # Keep .params and .loss logic unchanged
         self.params = {"objective": loss}
         self.params.update(kwargs)
         self.loss = loss
@@ -259,7 +257,14 @@ class DEnsembleModel(Model, FeatureInt):
         return pred
 
     def predict_sub(self, submodel, df_data, features):
-        x_data = df_data["feature"].loc[:, features]
+        # Avoid extra Pandas overhead in slicing if features is already full columns:
+        x_data = df_data["feature"]
+        if not (len(features) == x_data.shape[1] and all(features == x_data.columns)):
+            x_data = x_data.loc[:, features]
+        else:
+            # Use full DataFrame; no copy needed
+            pass
+        # Use submodel.predict on .values; avoid assignment of intermediate x_data
         pred_sub = pd.Series(submodel.predict(x_data.values), index=x_data.index)
         return pred_sub
 
