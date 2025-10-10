@@ -39,7 +39,12 @@ def get_benchmark_weight(
 
     """
     if not path:
-        path = Path(C.dpm.get_data_uri(freq)).expanduser() / "raw" / "AIndexMembers" / "weights.csv"
+        path = (
+            Path(C.dpm.get_data_uri(freq)).expanduser()
+            / "raw"
+            / "AIndexMembers"
+            / "weights.csv"
+        )
     # TODO: the storage of weights should be implemented in a more elegent way
     # TODO: The benchmark is not consistent with the filename in instruments.
     bench_weight_df = pd.read_csv(path, usecols=["code", "date", "index", "weight"])
@@ -49,7 +54,10 @@ def get_benchmark_weight(
         bench_weight_df = bench_weight_df[bench_weight_df.date >= start_date]
     if end_date is not None:
         bench_weight_df = bench_weight_df[bench_weight_df.date <= end_date]
-    bench_stock_weight = bench_weight_df.pivot_table(index="date", columns="code", values="weight") / 100.0
+    bench_stock_weight = (
+        bench_weight_df.pivot_table(index="date", columns="code", values="weight")
+        / 100.0
+    )
     return bench_stock_weight
 
 
@@ -103,7 +111,9 @@ def decompose_portofolio_weight(stock_weight_df, stock_group_df):
     for group_key in all_group:
         group_mask = stock_group_df == group_key
         group_weight[group_key] = stock_weight_df[group_mask].sum(axis=1)
-        stock_weight_in_group[group_key] = stock_weight_df[group_mask].divide(group_weight[group_key], axis=0)
+        stock_weight_in_group[group_key] = stock_weight_df[group_mask].divide(
+            group_weight[group_key], axis=0
+        )
     return group_weight, stock_weight_in_group
 
 
@@ -155,7 +165,9 @@ def decompose_portofolio(stock_weight_df, stock_group_df, stock_ret_df):
     all_group = np.unique(stock_group_df.values.flatten())
     all_group = all_group[~np.isnan(all_group)]
 
-    group_weight, stock_weight_in_group = decompose_portofolio_weight(stock_weight_df, stock_group_df)
+    group_weight, stock_weight_in_group = decompose_portofolio_weight(
+        stock_weight_df, stock_group_df
+    )
 
     group_ret = {}
     for group_key, val in stock_weight_in_group.items():
@@ -191,30 +203,51 @@ def get_daily_bin_group(bench_values, stock_values, group_n):
                          The value in the series is the group id of the bins.
                          The No.1 bin contains the biggest values.
     """
-    stock_group = stock_values.copy()
-
-    # get the bin split points based on the daily proportion of benchmark
-    split_points = np.percentile(bench_values[~bench_values.isna()], np.linspace(0, 100, group_n + 1))
-    # Modify the biggest uppper bound and smallest lowerbound
+    # Compute split points as before
+    split_points = np.percentile(
+        bench_values[~bench_values.isna()], np.linspace(0, 100, group_n + 1)
+    )
     split_points[0], split_points[-1] = -np.inf, np.inf
-    for i, (lb, up) in enumerate(zip(split_points, split_points[1:])):
-        stock_group.loc[stock_values[(stock_values >= lb) & (stock_values < up)].index] = group_n - i
-    return stock_group
+
+    # Vectorized binning
+    # np.searchsorted returns bin indexes: each is in [1, group_n]
+    # The smallest values get bin 'group_n', largest get '1'
+    # searchsorted gives i such that split_points[i-1] <= x < split_points[i]
+    # group_id = (group_n + 1) - bin_idx (to get descending order)
+    values_array = stock_values.values
+    bins = np.searchsorted(split_points, values_array, side="right")
+    group_ids = (group_n + 1) - bins
+
+    # Build result using pandas.Series for index and dtype compatibility,
+    # then set NaN for entries corresponding to NaN in stock_values
+    # (preserving original behavior)
+    result = stock_values.copy()
+    result[:] = group_ids
+    result[stock_values.isna()] = np.nan
+    return result
 
 
-def get_stock_group(stock_group_field_df, bench_stock_weight_df, group_method, group_n=None):
+def get_stock_group(
+    stock_group_field_df, bench_stock_weight_df, group_method, group_n=None
+):
     if group_method == "category":
-        # use the value of the benchmark as the category
         return stock_group_field_df
     elif group_method == "bins":
         assert group_n is not None
-        # place the values into `group_n` fields.
-        # Each bin corresponds to a category.
-        new_stock_group_df = stock_group_field_df.copy().loc[
-            bench_stock_weight_df.index.min() : bench_stock_weight_df.index.max()
-        ]
-        for idx, row in (~bench_stock_weight_df.isna()).iterrows():
-            bench_values = stock_group_field_df.loc[idx, row[row].index]
+        idx_min = bench_stock_weight_df.index.min()
+        idx_max = bench_stock_weight_df.index.max()
+        # Construct slice of interest directly, only copy if necessary at the end
+        sliced_df = stock_group_field_df.loc[idx_min:idx_max]
+        new_stock_group_df = sliced_df.copy(deep=True)
+        # Pre-compute isna for bench_stock_weight_df for iteration
+        not_na_matrix = ~bench_stock_weight_df.isna()
+
+        # Convert .iterrows() to .items() for performance when iterating by row
+        # On DataFrame, .iterrows() is necessary to get Index label and row as Series.
+        for idx, row_mask in not_na_matrix.iterrows():
+            bench_sel = row_mask[row_mask].index  # index labels of not-na columns
+            bench_values = stock_group_field_df.loc[idx, bench_sel]
+            # Call the improved binning function
             new_stock_group_df.loc[idx] = get_daily_bin_group(
                 bench_values,
                 stock_group_field_df.loc[idx],
@@ -284,7 +317,9 @@ def brinson_pa(
     stock_group_field = stock_group_field.ffill()
     stock_group_field = stock_group_field.loc[start_date:end_date]
 
-    stock_group = get_stock_group(stock_group_field, bench_stock_weight, group_method, group_n)
+    stock_group = get_stock_group(
+        stock_group_field, bench_stock_weight, group_method, group_n
+    )
 
     deal_price_df = stock_df["deal_price"].unstack().T
     deal_price_df = deal_price_df.ffill()
@@ -298,8 +333,12 @@ def brinson_pa(
     port_stock_weight_df = get_stock_weight_df(positions)
 
     # decomposing the portofolio
-    port_group_weight_df, port_group_ret_df = decompose_portofolio(port_stock_weight_df, stock_group, stock_ret)
-    bench_group_weight_df, bench_group_ret_df = decompose_portofolio(bench_stock_weight, stock_group, stock_ret)
+    port_group_weight_df, port_group_ret_df = decompose_portofolio(
+        port_stock_weight_df, stock_group, stock_ret
+    )
+    bench_group_weight_df, bench_group_ret_df = decompose_portofolio(
+        bench_stock_weight, stock_group, stock_ret
+    )
 
     # if the group return of the portofolio is NaN, replace it with the market
     # value
