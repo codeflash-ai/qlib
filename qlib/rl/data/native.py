@@ -90,6 +90,8 @@ class DataframeIntradayBacktestData(BaseIntradayBacktestData):
         self.df = df
         self.price_column = price_column
         self.volume_column = volume_column
+        # Cache volume series for faster repeated access
+        self._volume_series = df[volume_column] if volume_column in df.columns else None
 
     def __repr__(self) -> str:
         with pd.option_context("memory_usage", False, "display.max_info_columns", 1, "display.large_repr", "info"):
@@ -102,6 +104,8 @@ class DataframeIntradayBacktestData(BaseIntradayBacktestData):
         return self.df[self.price_column]
 
     def get_volume(self) -> pd.Series:
+        if self._volume_series is not None:
+            return self._volume_series
         return self.df[self.volume_column]
 
     def get_time_index(self) -> pd.DatetimeIndex:
