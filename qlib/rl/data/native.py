@@ -90,6 +90,8 @@ class DataframeIntradayBacktestData(BaseIntradayBacktestData):
         self.df = df
         self.price_column = price_column
         self.volume_column = volume_column
+        # Cache the index if it is already a DatetimeIndex to improve performance for repeated calls
+        self._time_index: pd.DatetimeIndex | None = self.df.index if isinstance(self.df.index, pd.DatetimeIndex) else None
 
     def __repr__(self) -> str:
         with pd.option_context("memory_usage", False, "display.max_info_columns", 1, "display.large_repr", "info"):
@@ -105,7 +107,11 @@ class DataframeIntradayBacktestData(BaseIntradayBacktestData):
         return self.df[self.volume_column]
 
     def get_time_index(self) -> pd.DatetimeIndex:
-        return cast(pd.DatetimeIndex, self.df.index)
+        # Directly return the cached index if available, otherwise cast and cache on first call
+        if self._time_index is not None:
+            return self._time_index
+        self._time_index = cast(pd.DatetimeIndex, self.df.index)
+        return self._time_index
 
 
 @cachetools.cached(  # type: ignore
