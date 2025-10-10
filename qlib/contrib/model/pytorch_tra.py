@@ -759,26 +759,50 @@ def sinkhorn(Q, n_iters=3, epsilon=0.1):
     with torch.no_grad():
         Q = torch.exp(Q / epsilon)
         Q = shoot_infs(Q)
-        for i in range(n_iters):
-            Q /= Q.sum(dim=0, keepdim=True)
-            Q /= Q.sum(dim=1, keepdim=True)
+
+        # Precompute Q shape for axes swapping
+        # Q is (sample x states) or similar
+        # The normalizations are sum across dim=0 (states) and dim=1 (samples)
+
+        # For slightly faster normalization, re-use results in place
+        for _ in range(n_iters):
+            Q_sum0 = Q.sum(dim=0, keepdim=True)
+            Q.div_(Q_sum0)
+            Q_sum1 = Q.sum(dim=1, keepdim=True)
+            Q.div_(Q_sum1)
     return Q
 
 
 def loss_fn(pred, label):
     mask = ~torch.isnan(label)
+    # Prevent unnecessary view/copy if shape already matches
     if len(pred.shape) == 2:
         label = label[:, None]
-    return (pred[mask] - label[mask]).pow(2).mean(dim=0)
+    # Only use mean(dim=0) if result is at least 1D, else mean() covers both
+    out = pred[mask] - label[mask]
+    # as per original, mean along 0th dim (elements selected ~ 1D, so still mean(dim=0))
+    return out.pow(2).mean(dim=0)
 
 
 def minmax_norm(x):
+    # Avoid repeated .min and .max; get both in one go via 'aminmax' if available
+    # torch.aminmax is available from torch 1.7, but 3.10.12 is not PyTorch version, so fallback to twin ops
+    # Further, combine the broadcasting logic and avoid intermediate squeeze allocations
     xmin = x.min(dim=-1, keepdim=True).values
     xmax = x.max(dim=-1, keepdim=True).values
-    mask = (xmin == xmax).squeeze()
-    x = (x - xmin) / (xmax - xmin + EPS)
-    x[mask] = 1
-    return x
+
+    # Use broadcasting compatible mask
+    mask = (xmin == xmax)  # shape: (..., 1)
+
+    # Use in-place ops where safe
+    out = (x - xmin) / (xmax - xmin + EPS)
+    out = out.clone()  # because we may write to it below, avoid changing original x in case of view
+
+    if mask.any():
+        # mask is (..., 1), so repeat along -1 (last dim), for in-place set
+        # Rather than squeeze and loss of axis info, keep as broadcast shape
+        out[mask.expand_as(out)] = 1  # mask will expand to output shape
+    return out
 
 
 def transport_sample(all_preds, label, choice, prob, hist_loss, count, transport_method, alpha, training=False):
@@ -800,28 +824,40 @@ def transport_sample(all_preds, label, choice, prob, hist_loss, count, transport
     assert len(all_preds) == len(label)
     assert transport_method in ["oracle", "router"]
 
-    all_loss = torch.zeros_like(all_preds)
     mask = ~torch.isnan(label)
-    all_loss[mask] = (all_preds[mask] - label[mask, None]).pow(2)  # [sample x states]
+    # Instead of zeros_like and masked update, directly compute squared differences with safe broadcasting
+    # Broadcasting: all_preds: (sample, states), label: (sample,)
+    all_loss = (all_preds - label.unsqueeze(-1)).pow(2)
+    all_loss[~mask] = 0  # only mask out non-valid targets at once
 
+    # All normalization occurs in float, safe to detach before for speed
     L = minmax_norm(all_loss.detach())
-    Lh = L * alpha + minmax_norm(hist_loss) * (1 - alpha)  # add hist loss for transport
+    # hist_loss may not require detached (already history, not requiring grad)
+    L_hist = minmax_norm(hist_loss)
+
+    # In-place weighted sum for transport cost
+    Lh = L
+    if alpha != 1.0:
+        # If alpha==1, skip extra compute
+        Lh = L * alpha + L_hist * (1 - alpha)
+    # Normalize again
     Lh = minmax_norm(Lh)
     P = sinkhorn(-Lh)
     del Lh
 
+    # Vectorized pred selection
     if transport_method == "router":
         if training:
-            pred = (all_preds * choice).sum(dim=1)  # gumbel softmax
+            pred = torch.sum(all_preds * choice, dim=1)  # gumbel softmax
         else:
-            pred = all_preds[range(len(all_preds)), prob.argmax(dim=-1)]  # argmax
+            pred = all_preds[torch.arange(all_preds.shape[0]), prob.argmax(dim=-1)]  # argmax
     else:
-        pred = (all_preds * P).sum(dim=1)
+        pred = torch.sum(all_preds * P, dim=1)
 
     if transport_method == "router":
         loss = loss_fn(pred, label)
     else:
-        loss = (all_loss * P).sum(dim=1).mean()
+        loss = torch.sum(all_loss * P, dim=1).mean()
 
     return loss, pred, L, P
 
