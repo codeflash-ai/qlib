@@ -637,7 +637,8 @@ class Transformer(nn.Module):
         self.output_size = hidden_size
 
     def forward(self, x):
-        x = x.permute(1, 0, 2).contiguous()  # the first dim need to be time
+        x = x.permute(1, 0, 2)  # the first dim need to be time
+        x = x.contiguous()
         x = self.pe(x)
 
         x = self.input_proj(x)
