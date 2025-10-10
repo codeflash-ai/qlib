@@ -358,7 +358,9 @@ class SAOEStrategy(RLStrategy):
                 )
 
     def get_saoe_state_by_order(self, order: Order) -> SAOEState:
-        return self.adapter_dict[order.key_by_day].saoe_state
+        adapter_dict = self.adapter_dict
+        key_by_day = order.key_by_day
+        return adapter_dict[key_by_day].saoe_state
 
     def post_upper_level_exe_step(self) -> None:
         for adapter in self.adapter_dict.values():
