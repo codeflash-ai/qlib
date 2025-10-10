@@ -49,7 +49,9 @@ class ICLoss(nn.Module):
                 continue
 
             ic_day = torch.dot(
-                (pred_focus - pred_focus.mean()) / np.sqrt(pred_focus.shape[0]) / pred_focus.std(),
+                (pred_focus - pred_focus.mean())
+                / np.sqrt(pred_focus.shape[0])
+                / pred_focus.std(),
                 (y_focus - y_focus.mean()) / np.sqrt(y_focus.shape[0]) / y_focus.std(),
             )
             ic_all += ic_day
@@ -78,17 +80,19 @@ def preds_to_weight_with_clamp(preds, clip_weight=None, clip_method="tanh"):
     if clip_weight is not None:
         if clip_method == "clamp":
             weights = torch.exp(preds)
-            weights = weights.clamp(1.0 / clip_weight, clip_weight)
+            weights = torch.clamp(weights, 1.0 / clip_weight, clip_weight)
         elif clip_method == "tanh":
-            weights = torch.exp(torch.tanh(preds) * np.log(clip_weight))
+            log_cw = float(np.log(clip_weight))
+            weights = torch.exp(torch.tanh(preds) * log_cw)
         elif clip_method == "sigmoid":
-            # intuitively assume its sum is 1
             if clip_weight == 0.0:
                 weights = torch.ones_like(preds)
             else:
-                sm = nn.Sigmoid()
-                weights = sm(preds) * clip_weight  # TODO: The clip_weight is useless here.
-                weights = weights / torch.sum(weights) * weights.numel()
+                weights = (
+                    torch.sigmoid(preds) * clip_weight
+                )  # TODO: The clip_weight is useless here.
+                weights_sum = torch.sum(weights)
+                weights = weights / weights_sum * weights.numel()
         else:
             raise ValueError("Unknown clip_method")
     else:
