@@ -153,24 +153,63 @@ class DEnsembleModel(Model, FeatureInt):
         loss_curve_norm = loss_curve.rank(axis=0, pct=True)
         loss_values_norm = (-loss_values).rank(pct=True)
 
-        # calculate l_start and l_end from loss_curve
         N, T = loss_curve.shape
         part = np.maximum(int(T * 0.1), 1)
-        l_start = loss_curve_norm.iloc[:, :part].mean(axis=1)
-        l_end = loss_curve_norm.iloc[:, -part:].mean(axis=1)
 
-        # calculate h-value for each sample
+        # Fast column means using values/NumPy if axis-1 index is contiguous
+        if isinstance(loss_curve_norm, pd.DataFrame):
+            # Use numpy for mean calculation for slices.
+            l_start = pd.Series(
+                loss_curve_norm.iloc[:, :part].values.mean(axis=1),
+                index=loss_curve_norm.index
+            )
+            l_end = pd.Series(
+                loss_curve_norm.iloc[:, -part:].values.mean(axis=1),
+                index=loss_curve_norm.index
+            )
+        else:
+            l_start = loss_curve_norm.iloc[:, :part].mean(axis=1)
+            l_end = loss_curve_norm.iloc[:, -part:].mean(axis=1)
+
         h1 = loss_values_norm
-        h2 = (l_end / l_start).rank(pct=True)
-        h = pd.DataFrame({"h_value": self.alpha1 * h1 + self.alpha2 * h2})
+        # (l_end / l_start).rank(pct=True) can be optimized by computing ratio first, and then passing values directly
+        ratio = l_end.values / l_start.values
+        h2 = pd.Series(ratio, index=loss_curve_norm.index).rank(pct=True)
 
-        # calculate weights
-        h["bins"] = pd.cut(h["h_value"], self.bins_sr)
-        h_avg = h.groupby("bins", group_keys=False, observed=False)["h_value"].mean()
-        weights = pd.Series(np.zeros(N, dtype=float))
-        for b in h_avg.index:
-            weights[h["bins"] == b] = 1.0 / (self.decay**k_th * h_avg[b] + 0.1)
-        return weights
+        # Combine h1 and h2 into h_value (as pd.Series for lower overhead than DataFrame)
+        h_value = self.alpha1 * h1.values + self.alpha2 * h2.values
+        h_index = loss_curve_norm.index
+
+        # pd.cut on a raw Series; avoid DataFrame construction
+        h_bins = pd.cut(h_value, self.bins_sr)
+
+        # Groupby and mean via NumPy for large bins
+        # Avoid DataFrame for grouping, use Series directly
+        h_value_series = pd.Series(h_value, index=h_index)
+        # Use groupby on pd.Series and then mean, but optimize with transform to map means for assignment
+        bin_means = h_value_series.groupby(h_bins, group_keys=False, observed=False).mean()
+
+        # Build weight array efficiently
+        # Map bin labels in h_bins to means in bin_means using numpy operations for direct assignment
+        weights = np.zeros(N, dtype=float)
+        bin_categories = bin_means.index
+        bin_to_mean = dict(zip(bin_categories, bin_means.values))
+
+        # Precompute denom for each bin for final assignment
+        decayed_k = self.decay ** k_th
+        denom = {b: decayed_k * bin_to_mean[b] + 0.1 for b in bin_categories}
+
+        # Substitute pandas `==` filtering with numpy for direct speedup
+        # Instead of looping per bin and mask, use factorize and bincount
+        # Assign to weights with one pass
+        # The following uses pd.factorize to convert bin labels to codes for efficient processing
+        codes, uniques = pd.factorize(h_bins)
+        for i, u in enumerate(uniques):
+            mask = codes == i
+            weights[mask] = 1.0 / denom[u]
+
+        # Return as pd.Series for compatibility
+        return pd.Series(weights, index=h_index)
 
     def feature_selection(self, df_train, loss_values):
         """
