@@ -258,14 +258,21 @@ class DatasetH(Dataset):
     @staticmethod
     def _get_extrema(segments, idx: int, cmp: Callable, key_func=pd.Timestamp):
         """it will act like sort and return the max value or None"""
+        # Optimization: avoid repeated key_func conversion for the same candidate/point
+        # Also, avoid unnecessary repeated None checks, short-circuit loop on first None found
         candidate = None
-        for _, seg in segments.items():
+        candidate_key = None
+        for seg in segments.values():
             point = seg[idx]
             if point is None:
-                # None indicates unbounded, return directly
-                return None
-            elif candidate is None or cmp(key_func(candidate), key_func(point)):
+                return None  # None indicates unbounded, return directly
+            point_key = key_func(point)
+            if candidate is None:
                 candidate = point
+                candidate_key = point_key
+            elif cmp(candidate_key, point_key):
+                candidate = point
+                candidate_key = point_key
         return candidate
 
 
