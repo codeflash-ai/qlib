@@ -14,6 +14,8 @@ import pandas as pd
 from qlib.config import C
 from qlib.constant import REG_CN, REG_TW, REG_US
 
+_ONE_SECOND = pd.Timedelta(seconds=1)
+
 
 CN_TIME = [
     datetime.strptime("9:30", "%H:%M"),
@@ -366,9 +368,9 @@ def epsilon_change(date_time: pd.Timestamp, direction: str = "backward") -> pd.T
         the shifted time
     """
     if direction == "backward":
-        return date_time - pd.Timedelta(seconds=1)
+        return date_time - _ONE_SECOND
     elif direction == "forward":
-        return date_time + pd.Timedelta(seconds=1)
+        return date_time + _ONE_SECOND
     else:
         raise ValueError("Wrong input")
 
