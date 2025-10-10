@@ -64,7 +64,9 @@ class Group:
         else:
             raise NotImplementedError(f"Please specify valid `_ens_func`.")
 
-    def __call__(self, ungrouped_dict: dict, n_jobs: int = 1, verbose: int = 0, *args, **kwargs) -> dict:
+    def __call__(
+        self, ungrouped_dict: dict, n_jobs: int = 1, verbose: int = 0, *args, **kwargs
+    ) -> dict:
         """
         Group the ungrouped_dict into different groups.
 
@@ -103,13 +105,16 @@ class RollingGroup(Group):
         Returns:
             dict: grouped dict
         """
-        grouped_dict = {}
+        # Slight optimization by using defaultdict to avoid setdefault lookup cost in tight loops
+        from collections import defaultdict
+
+        grouped_dict = defaultdict(dict)
         for key, values in rolling_dict.items():
             if isinstance(key, tuple):
-                grouped_dict.setdefault(key[:-1], {})[key[-1]] = values
+                grouped_dict[key[:-1]][key[-1]] = values
             else:
                 raise TypeError(f"Expected `tuple` type, but got a value `{key}`")
-        return grouped_dict
+        return dict(grouped_dict)  # Convert back to dict for behavioral preservation
 
     def __init__(self, ens=RollingEnsemble()):
         super().__init__(ens=ens)
