@@ -49,7 +49,9 @@ class ICLoss(nn.Module):
                 continue
 
             ic_day = torch.dot(
-                (pred_focus - pred_focus.mean()) / np.sqrt(pred_focus.shape[0]) / pred_focus.std(),
+                (pred_focus - pred_focus.mean())
+                / np.sqrt(pred_focus.shape[0])
+                / pred_focus.std(),
                 (y_focus - y_focus.mean()) / np.sqrt(y_focus.shape[0]) / y_focus.std(),
             )
             ic_all += ic_day
@@ -87,7 +89,9 @@ def preds_to_weight_with_clamp(preds, clip_weight=None, clip_method="tanh"):
                 weights = torch.ones_like(preds)
             else:
                 sm = nn.Sigmoid()
-                weights = sm(preds) * clip_weight  # TODO: The clip_weight is useless here.
+                weights = (
+                    sm(preds) * clip_weight
+                )  # TODO: The clip_weight is useless here.
                 weights = weights / torch.sum(weights) * weights.numel()
         else:
             raise ValueError("Unknown clip_method")
@@ -101,18 +105,17 @@ class SingleMetaBase(nn.Module):
         # method can be tanh or clamp
         super().__init__()
         self.clip_weight = clip_weight
-        if clip_method in ["tanh", "clamp"]:
+        if clip_method in {"tanh", "clamp"}:
             if self.clip_weight is not None and self.clip_weight < 1.0:
                 self.clip_weight = 1 / self.clip_weight
         self.clip_method = clip_method
 
     def is_enabled(self):
-        if self.clip_weight is None:
+        clip_weight = self.clip_weight
+        clip_method = self.clip_method
+        if clip_weight is None:
             return True
-        if self.clip_method == "sigmoid":
-            if self.clip_weight > 0.0:
-                return True
+        if clip_method == "sigmoid":
+            return clip_weight > 0.0
         else:
-            if self.clip_weight > 1.0:
-                return True
-        return False
+            return clip_weight > 1.0
