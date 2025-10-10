@@ -77,8 +77,7 @@ def decompose_portofolio_weight(stock_weight_df, stock_group_df):
                     every row corresponds to a  day
                     every column corresponds to a stock.
                     Here is an example below.
-                    code        SH600004  SH600006  SH600017  SH600022  SH600026  SH600037  \
-                    date
+                    code        SH600004  SH600006  SH600017  SH600022  SH600026  SH600037                      date
                     2016-01-05  0.001543  0.001570  0.002732  0.001320  0.003000       NaN
                     2016-01-06  0.001538  0.001569  0.002770  0.001417  0.002945       NaN
                     ....
@@ -87,23 +86,46 @@ def decompose_portofolio_weight(stock_weight_df, stock_group_df):
                     every column corresponds to a stock.
                     the value in the cell repreponds the group id.
                     Here is a example by for stock_group_df for industry. The value is the industry code
-                    instrument  SH600000  SH600004  SH600005  SH600006  SH600007  SH600008  \
-                    datetime
+                    instrument  SH600000  SH600004  SH600005  SH600006  SH600007  SH600008                      datetime
                     2016-01-05  801780.0  801170.0  801040.0  801880.0  801180.0  801160.0
                     2016-01-06  801780.0  801170.0  801040.0  801880.0  801180.0  801160.0
                     ...
     :return:        Two dict will be returned.  The group_weight and the stock_weight_in_group.
                     The key is the group. The value is a Series or Dataframe to describe the weight of group or weight of stock
     """
-    all_group = np.unique(stock_group_df.values.flatten())
+    # Use np.unique directly on .values for speed, then remove NaN groups
+    all_group = np.unique(stock_group_df.values)
     all_group = all_group[~np.isnan(all_group)]
+
+    # To optimize masking, flatten the group IDs into DataFrame (for each group, mask all at once)
+    stock_group_flat = stock_group_df.values  # shape [nrow, ncol]
+    stock_weight_flat = stock_weight_df.values
+    index = stock_weight_df.index
+    columns = stock_weight_df.columns
 
     group_weight = {}
     stock_weight_in_group = {}
+
+    # For each group, build a mask array (over all rows and columns), then vectorized sum
     for group_key in all_group:
-        group_mask = stock_group_df == group_key
-        group_weight[group_key] = stock_weight_df[group_mask].sum(axis=1)
-        stock_weight_in_group[group_key] = stock_weight_df[group_mask].divide(group_weight[group_key], axis=0)
+        # mask shape = (nrow, ncol), True for group_key, else False (float64 comparison so safe)
+        group_mask = (stock_group_flat == group_key)
+        # For each date(row), sum group weights (keep missing stock weights as zero)
+        group_weight_arr = np.sum(np.where(group_mask, np.nan_to_num(stock_weight_flat, nan=0.0), 0.0), axis=1)
+        group_weight[group_key] = pd.Series(group_weight_arr, index=index)
+
+        # Stock weight in group is each stock's weight divided by group sum, zero where no group present
+        # Build "within-group" weights dataframe, with np.nan where group_weight is zero or stock not in group
+        # To avoid divide-by-zero, set denominator to NaN where group_weight is zero
+        # We broadcast group_weight_arr to 2d ([:,None]), only for group's columns
+        denom = group_weight_arr[:, None]
+        # Set stocks not in this group to np.nan for the resulting DataFrame (will be preserved on division)
+        stock_weight_in_this_group = np.where(group_mask, np.nan_to_num(stock_weight_flat, nan=0.0), np.nan)
+        weight_in_group = stock_weight_in_this_group / denom
+        # Set to np.nan where group_weight == 0
+        weight_in_group[group_weight_arr==0, :] = np.nan
+        stock_weight_in_group[group_key] = pd.DataFrame(weight_in_group, index=index, columns=columns)
+
     return group_weight, stock_weight_in_group
 
 
@@ -113,8 +135,7 @@ def decompose_portofolio(stock_weight_df, stock_group_df, stock_ret_df):
                     every row corresponds to a  day
                     every column corresponds to a stock.
                     Here is an example below.
-                    code        SH600004  SH600006  SH600017  SH600022  SH600026  SH600037  \
-                    date
+                    code        SH600004  SH600006  SH600017  SH600022  SH600026  SH600037                      date
                     2016-01-05  0.001543  0.001570  0.002732  0.001320  0.003000       NaN
                     2016-01-06  0.001538  0.001569  0.002770  0.001417  0.002945       NaN
                     2016-01-07  0.001555  0.001546  0.002772  0.001393  0.002904       NaN
@@ -127,8 +148,7 @@ def decompose_portofolio(stock_weight_df, stock_group_df, stock_ret_df):
                     every column corresponds to a stock.
                     the value in the cell repreponds the group id.
                     Here is a example by for stock_group_df for industry. The value is the industry code
-                    instrument  SH600000  SH600004  SH600005  SH600006  SH600007  SH600008  \
-                    datetime
+                    instrument  SH600000  SH600004  SH600005  SH600006  SH600007  SH600008                      datetime
                     2016-01-05  801780.0  801170.0  801040.0  801880.0  801180.0  801160.0
                     2016-01-06  801780.0  801170.0  801040.0  801880.0  801180.0  801160.0
                     2016-01-07  801780.0  801170.0  801040.0  801880.0  801180.0  801160.0
@@ -141,8 +161,7 @@ def decompose_portofolio(stock_weight_df, stock_group_df, stock_ret_df):
                     every column corresponds to a stock.
                     the value in the cell repreponds the return of the group.
                     Here is a example by for stock_ret_df.
-                    instrument  SH600000  SH600004  SH600005  SH600006  SH600007  SH600008  \
-                    datetime
+                    instrument  SH600000  SH600004  SH600005  SH600006  SH600007  SH600008                      datetime
                     2016-01-05  0.007795  0.022070  0.099099  0.024707  0.009473  0.016216
                     2016-01-06 -0.032597 -0.075205 -0.098361 -0.098985 -0.099707 -0.098936
                     2016-01-07 -0.001142  0.022544  0.100000  0.004225  0.000651  0.047226
@@ -152,24 +171,36 @@ def decompose_portofolio(stock_weight_df, stock_group_df, stock_ret_df):
 
     :return: It will decompose the portofolio to the group weight and group return.
     """
-    all_group = np.unique(stock_group_df.values.flatten())
+    all_group = np.unique(stock_group_df.values)
     all_group = all_group[~np.isnan(all_group)]
 
     group_weight, stock_weight_in_group = decompose_portofolio_weight(stock_weight_df, stock_group_df)
 
     group_ret = {}
+
+    # Pre-convert stock_ret_df to numpy for vectorization
+    ret_flat = stock_ret_df.values
+    ret_index = stock_ret_df.index
+
+    # For each group, do the weighted return computation in fast vectorized form as much as possible
     for group_key, val in stock_weight_in_group.items():
+        # Find min/max dates for the weights for this group
         stock_weight_in_group_start_date = min(val.index)
         stock_weight_in_group_end_date = max(val.index)
 
-        temp_stock_ret_df = stock_ret_df[
-            (stock_ret_df.index >= stock_weight_in_group_start_date)
-            & (stock_ret_df.index <= stock_weight_in_group_end_date)
-        ]
+        # Optimize the slicing by searching for location only once
+        start_loc = ret_index.get_loc(stock_weight_in_group_start_date)
+        end_loc = ret_index.get_loc(stock_weight_in_group_end_date)
+        temp_stock_ret_df = stock_ret_df.iloc[start_loc:end_loc + 1]
+        # Element-wise multiply (NaN handled correctly by pandas) then sum across columns
+        # Both dataframes are aligned by dates and stocks (columns)
+        weighted_ret = (temp_stock_ret_df * val.loc[temp_stock_ret_df.index]).sum(axis=1)
+        # If no weight is assigned, the return of group will be np.nan
+        # Use the original group_weight[group_key] over the same date index for mask (vectorized assignment)
+        g_weight_slice = group_weight[group_key].loc[temp_stock_ret_df.index]
+        weighted_ret.loc[g_weight_slice == 0.0] = np.nan
 
-        group_ret[group_key] = (temp_stock_ret_df * val).sum(axis=1)
-        # If no weight is assigned, then the return of group will be np.nan
-        group_ret[group_key][group_weight[group_key] == 0.0] = np.nan
+        group_ret[group_key] = weighted_ret
 
     group_weight_df = pd.DataFrame(group_weight)
     group_ret_df = pd.DataFrame(group_ret)
