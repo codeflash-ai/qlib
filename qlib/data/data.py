@@ -244,7 +244,6 @@ class InstrumentProvider(abc.ABC):
         """
         if isinstance(market, list):
             return market
-        from .filter import SeriesDFilter  # pylint: disable=C0415
 
         if filter_pipe is None:
             filter_pipe = []
@@ -254,8 +253,15 @@ class InstrumentProvider(abc.ABC):
         for filter_t in filter_pipe:
             if isinstance(filter_t, dict):
                 _config = filter_t
-            elif isinstance(filter_t, SeriesDFilter):
-                _config = filter_t.to_config()
+            elif hasattr(filter_t, 'to_config'):
+                # Lazy import only when needed
+                from .filter import SeriesDFilter  # pylint: disable=C0415
+                if isinstance(filter_t, SeriesDFilter):
+                    _config = filter_t.to_config()
+                else:
+                    raise TypeError(
+                        f"Unsupported filter types: {type(filter_t)}! Filter only supports dict or isinstance(filter, SeriesDFilter)"
+                    )
             else:
                 raise TypeError(
                     f"Unsupported filter types: {type(filter_t)}! Filter only supports dict or isinstance(filter, SeriesDFilter)"
