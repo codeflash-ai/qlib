@@ -549,15 +549,26 @@ class TSDataSampler:
         np.array:
             The indices of data of the data
         """
-        indices = self.idx_arr[max(row - self.step_len + 1, 0) : row + 1, col]
+        end_idx = row + 1
+        start_idx = max(end_idx - self.step_len, 0)
 
-        if len(indices) < self.step_len:
-            indices = np.concatenate([np.full((self.step_len - len(indices),), np.nan), indices])
+        # Efficiently prepare the output array with possible padding
+        length = end_idx - start_idx
+        if length < self.step_len:
+            result = np.empty(self.step_len, dtype=np.float64)
+            pad_len = self.step_len - length
+            result[:pad_len] = np.nan
+            result[pad_len:] = self.idx_arr[start_idx:end_idx, col]
+            indices = result
+        else:
+            indices = self.idx_arr[start_idx:end_idx, col]
 
         if self.fillna_type == "ffill":
             indices = np_ffill(indices)
         elif self.fillna_type == "ffill+bfill":
-            indices = np_ffill(np_ffill(indices)[::-1])[::-1]
+            # More efficient double ffill+bfill via in-place reverse for minimal extra allocs
+            indices = np_ffill(indices)
+            indices = np_ffill(indices[::-1])[::-1]
         else:
             assert self.fillna_type == "none"
         return indices
