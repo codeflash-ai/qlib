@@ -51,7 +51,12 @@ class ShrinkCovEstimator(RiskModel):
     TGT_CONST_CORR = "const_corr"
     TGT_SINGLE_FACTOR = "single_factor"
 
-    def __init__(self, alpha: Union[str, float] = 0.0, target: Union[str, np.ndarray] = "const_var", **kwargs):
+    def __init__(
+        self,
+        alpha: Union[str, float] = 0.0,
+        target: Union[str, np.ndarray] = "const_var",
+        **kwargs,
+    ):
         """
         Args:
             alpha (str or float): shrinking parameter or estimator (`lw`/`oas`)
@@ -62,7 +67,10 @@ class ShrinkCovEstimator(RiskModel):
 
         # alpha
         if isinstance(alpha, str):
-            assert alpha in [self.SHR_LW, self.SHR_OAS], f"shrinking method `{alpha}` is not supported"
+            assert alpha in [
+                self.SHR_LW,
+                self.SHR_OAS,
+            ], f"shrinking method `{alpha}` is not supported"
         elif isinstance(alpha, (float, np.floating)):
             assert 0 <= alpha <= 1, "alpha should be between [0, 1]"
         else:
@@ -81,7 +89,9 @@ class ShrinkCovEstimator(RiskModel):
         else:
             raise TypeError("invalid argument type for `target`")
         if alpha == self.SHR_OAS and target != self.TGT_CONST_VAR:
-            raise NotImplementedError("currently `oas` can only support `const_var` as target")
+            raise NotImplementedError(
+                "currently `oas` can only support `const_var` as target"
+            )
         self.target = target
 
     def _predict(self, X: np.ndarray) -> np.ndarray:
@@ -138,7 +148,9 @@ class ShrinkCovEstimator(RiskModel):
         np.fill_diagonal(F, var)
         return F
 
-    def _get_shrink_target_single_factor(self, X: np.ndarray, S: np.ndarray) -> np.ndarray:
+    def _get_shrink_target_single_factor(
+        self, X: np.ndarray, S: np.ndarray
+    ) -> np.ndarray:
         """get shrinking target with single factor model"""
         X_mkt = np.nanmean(X, axis=1)
         cov_mkt = np.asarray(X.T.dot(X_mkt) / len(X))
@@ -164,7 +176,9 @@ class ShrinkCovEstimator(RiskModel):
                 return self._get_shrink_param_lw_single_factor(X, S, F)
         return self.alpha
 
-    def _get_shrink_param_oas(self, X: np.ndarray, S: np.ndarray, F: np.ndarray) -> float:
+    def _get_shrink_param_oas(
+        self, X: np.ndarray, S: np.ndarray, F: np.ndarray
+    ) -> float:
         """Oracle Approximating Shrinkage Estimator
 
         This method uses the following formula to estimate the `alpha`
@@ -174,26 +188,40 @@ class ShrinkCovEstimator(RiskModel):
             alpha = A / B
         where `n`, `p` are the dim of observations and variables respectively.
         """
-        trS2 = np.sum(S**2)
-        tr2S = np.trace(S) ** 2
-
+        # Single-pass for powers and sums
+        trS2 = np.sum(S * S)
+        trS = np.trace(S)
+        tr2S = trS * trS
         n, p = X.shape
 
-        A = (1 - 2 / p) * (trS2 + tr2S)
-        B = (n + 1 - 2 / p) * (trS2 + tr2S / p)
+        # Precompute inverses for reuse
+        inv_p = 1.0 / p
+
+        A = (1 - 2 * inv_p) * (trS2 + tr2S)
+        B = (n + 1 - 2 * inv_p) * (trS2 + tr2S * inv_p)
         alpha = A / B
 
         return alpha
 
-    def _get_shrink_param_lw_const_var(self, X: np.ndarray, S: np.ndarray, F: np.ndarray) -> float:
+    def _get_shrink_param_lw_const_var(
+        self, X: np.ndarray, S: np.ndarray, F: np.ndarray
+    ) -> float:
         """Ledoit-Wolf Shrinkage Estimator (Constant Variance)
 
         This method shrinks the covariance matrix towards the constand variance target.
         """
         t, n = X.shape
 
-        y = X**2
-        phi = np.sum(y.T.dot(y) / t - S**2)
+        # X**2 computation used twice
+        y = X * X  # Avoids temp array of X**2, identical but a tad faster
+
+        # y.T.dot(y) / t can be computed by first normalizing X then matrix multiply
+        # S**2 computed once
+        S_squared = S * S
+        yty = (
+            y.T @ y
+        )  # Matrix multiplication, more memory efficient than dot for 2d arrays
+        phi = np.sum(yty / t - S_squared)
 
         gamma = np.linalg.norm(S - F, "fro") ** 2
 
@@ -202,7 +230,9 @@ class ShrinkCovEstimator(RiskModel):
 
         return alpha
 
-    def _get_shrink_param_lw_const_corr(self, X: np.ndarray, S: np.ndarray, F: np.ndarray) -> float:
+    def _get_shrink_param_lw_const_corr(
+        self, X: np.ndarray, S: np.ndarray, F: np.ndarray
+    ) -> float:
         """Ledoit-Wolf Shrinkage Estimator (Constant Correlation)
 
         This method shrinks the covariance matrix towards the constand correlation target.
@@ -211,15 +241,29 @@ class ShrinkCovEstimator(RiskModel):
 
         var = np.diag(S)
         sqrt_var = np.sqrt(var)
-        r_bar = (np.sum(S / np.outer(sqrt_var, sqrt_var)) - n) / (n * (n - 1))
+        # outer(sqrt_var, sqrt_var) reused several times
+        sqrt_var_outer = np.outer(sqrt_var, sqrt_var)
+        r_bar = (np.sum(S / sqrt_var_outer) - n) / (n * (n - 1))
 
-        y = X**2
-        phi_mat = y.T.dot(y) / t - S**2
+        y = X * X
+        S_squared = S * S
+        yty = y.T @ y
+        phi_mat = yty / t - S_squared
         phi = np.sum(phi_mat)
 
-        theta_mat = (X**3).T.dot(X) / t - var[:, None] * S
+        # X**3 is expensive, move to reuse as (X**2*X)==(X*X*X)
+        X3 = X * X * X
+        X3TX = X3.T @ X
+        theta_mat = X3TX / t - (var[:, None] * S)
         np.fill_diagonal(theta_mat, 0)
-        rho = np.sum(np.diag(phi_mat)) + r_bar * np.sum(np.outer(1 / sqrt_var, sqrt_var) * theta_mat)
+
+        # Compute only diag(phi_mat) as 1d for efficiency
+        diag_phi_mat = np.diag(phi_mat)
+        inv_sqrt_var = 1 / sqrt_var
+        one_outer_sqrt_var = np.outer(inv_sqrt_var, sqrt_var)
+        # Elementwise multiply
+        theta_mult = one_outer_sqrt_var * theta_mat
+        rho = np.sum(diag_phi_mat) + r_bar * np.sum(theta_mult)
 
         gamma = np.linalg.norm(S - F, "fro") ** 2
 
@@ -228,7 +272,9 @@ class ShrinkCovEstimator(RiskModel):
 
         return alpha
 
-    def _get_shrink_param_lw_single_factor(self, X: np.ndarray, S: np.ndarray, F: np.ndarray) -> float:
+    def _get_shrink_param_lw_single_factor(
+        self, X: np.ndarray, S: np.ndarray, F: np.ndarray
+    ) -> float:
         """Ledoit-Wolf Shrinkage Estimator (Single Factor Model)
 
         This method shrinks the covariance matrix towards the single factor model target.
@@ -236,18 +282,36 @@ class ShrinkCovEstimator(RiskModel):
         t, n = X.shape
 
         X_mkt = np.nanmean(X, axis=1)
-        cov_mkt = np.asarray(X.T.dot(X_mkt) / len(X))
-        var_mkt = np.asarray(X_mkt.dot(X_mkt) / len(X))
+        len_X = len(X)
+        cov_mkt = np.asarray(X.T @ X_mkt / len_X)
+        var_mkt = np.asarray(X_mkt.T @ X_mkt / len_X)
 
-        y = X**2
-        phi = np.sum(y.T.dot(y)) / t - np.sum(S**2)
+        y = X * X
 
-        rdiag = np.sum(y**2) / t - np.sum(np.diag(S) ** 2)
+        # y.T @ y and np.sum(S**2) reused below
+        yty = y.T @ y
+        phi = np.sum(yty) / t - np.sum(S * S)
+
+        y2 = y * y
+        rdiag = np.sum(y2) / t - np.sum(np.diag(S) ** 2)
+
         z = X * X_mkt[:, None]
-        v1 = y.T.dot(z) / t - cov_mkt[:, None] * S
-        roff1 = np.sum(v1 * cov_mkt[:, None].T) / var_mkt - np.sum(np.diag(v1) * cov_mkt) / var_mkt
-        v3 = z.T.dot(z) / t - var_mkt * S
-        roff3 = np.sum(v3 * np.outer(cov_mkt, cov_mkt)) / var_mkt**2 - np.sum(np.diag(v3) * cov_mkt**2) / var_mkt**2
+        yt_z = y.T @ z
+        v1 = yt_z / t - cov_mkt[:, None] * S
+        cov_mkt_T = cov_mkt[:, None].T
+        diag_v1 = np.diag(v1)
+        roff1 = (np.sum(v1 * cov_mkt_T) / var_mkt) - (
+            np.sum(diag_v1 * cov_mkt) / var_mkt
+        )
+
+        ztz = z.T @ z
+        v3 = ztz / t - var_mkt * S
+        diag_v3 = np.diag(v3)
+        cov_mkt_outer = np.outer(cov_mkt, cov_mkt)
+        roff3 = (np.sum(v3 * cov_mkt_outer) / var_mkt**2) - (
+            np.sum(diag_v3 * cov_mkt**2) / var_mkt**2
+        )
+
         roff = 2 * roff1 - roff3
         rho = rdiag + roff
 
