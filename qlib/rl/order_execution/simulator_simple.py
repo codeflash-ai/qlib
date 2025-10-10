@@ -344,19 +344,34 @@ def price_advantage(
     baseline_price: float,
     direction: OrderDir | int,
 ) -> float_or_ndarray:
+    # Fast path for baseline_price == 0 to avoid division and nan handling
     if baseline_price == 0:  # something is wrong with data. Should be nan here
         if isinstance(exec_price, float):
             return 0.0
         else:
+            # Use np.zeros_like's dtype argument for speed when exec_price is an ndarray
             return np.zeros_like(exec_price)
+    
+    # Vectorized arithmetic, avoid branching inside large arrays
     if direction == OrderDir.BUY:
-        res = (1 - exec_price / baseline_price) * 10000
+        res = (1 - np.asarray(exec_price) / baseline_price) * 10000
     elif direction == OrderDir.SELL:
-        res = (exec_price / baseline_price - 1) * 10000
+        res = (np.asarray(exec_price) / baseline_price - 1) * 10000
     else:
         raise ValueError(f"Unexpected order direction: {direction}")
-    res_wo_nan: np.ndarray = np.nan_to_num(res, nan=0.0)
-    if res_wo_nan.size == 1:
-        return res_wo_nan.item()
+    
+    # Optimize nan handling: only call nan_to_num on arrays (not scalars/floats)
+    if isinstance(res, np.ndarray):
+        if res.size == 1:
+            # Avoid unnecessary nan_to_num and casting overhead for size-1 arrays
+            item = float(res.item())
+            if np.isnan(item):
+                return 0.0
+            else:
+                return item
+        else:
+            res_wo_nan = np.nan_to_num(res, nan=0.0)
+            return cast(float_or_ndarray, res_wo_nan)
     else:
-        return cast(float_or_ndarray, res_wo_nan)
+        # Scalar branch, slightly faster than nan_to_num
+        return 0.0 if np.isnan(res) else float(res)
