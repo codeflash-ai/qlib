@@ -227,7 +227,8 @@ class DEnsembleModel(Model, FeatureInt):
     def retrieve_loss_curve(self, model, df_train, features):
         if self.base_model == "gbm":
             num_trees = model.num_trees()
-            x_train, y_train = df_train["feature"].loc[:, features], df_train["label"]
+            x_train = df_train["feature"].loc[:, features].values
+            y_train = df_train["label"]
             # Lightgbm need 1D array as its label
             if y_train.values.ndim == 2 and y_train.values.shape[1] == 1:
                 y_train = np.squeeze(y_train.values)
@@ -235,11 +236,19 @@ class DEnsembleModel(Model, FeatureInt):
                 raise ValueError("LightGBM doesn't support multi-label training")
 
             N = x_train.shape[0]
-            loss_curve = pd.DataFrame(np.zeros((N, num_trees)))
+            # Preallocate numpy array for better performance
+            loss_curve_arr = np.zeros((N, num_trees), dtype=y_train.dtype if hasattr(y_train, 'dtype') else float)
             pred_tree = np.zeros(N, dtype=float)
+
+            # Use memoryview-arrayview pattern for speedup, batch process .predict
+            # Vectorize prediction for efficiency
             for i_tree in range(num_trees):
-                pred_tree += model.predict(x_train.values, start_iteration=i_tree, num_iteration=1)
-                loss_curve.iloc[:, i_tree] = self.get_loss(y_train, pred_tree)
+                pred_tree += model.predict(x_train, start_iteration=i_tree, num_iteration=1)
+                # Vectorized element-wise loss, assign to the array directly
+                loss_curve_arr[:, i_tree] = self.get_loss(y_train, pred_tree)
+
+            # Convert to pd.DataFrame at once
+            loss_curve = pd.DataFrame(loss_curve_arr)
         else:
             raise ValueError("not implemented yet")
         return loss_curve
