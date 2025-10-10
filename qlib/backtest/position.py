@@ -265,15 +265,25 @@ class Position(BasePosition):
         # NOTE: The position dict must be copied!!!
         # Otherwise the initial value
         self.init_cash = cash
-        self.position = position_dict.copy()
-        for stock, value in self.position.items():
-            if isinstance(value, int):
-                self.position[stock] = {"amount": value}
-        self.position["cash"] = cash
+        
+        # Use a faster copy approach for shallow dict copy
+        self.position = dict(position_dict)
+
+        # Localize items and type to avoid repeated global lookups in the loop
+        position_items = self.position.items()
+        int_type = int
+        # Avoid repeated attribute lookup in loop bodies
+        position = self.position
+
+        # Materialize items to a list in case we're mutating during iteration
+        for stock, value in list(position_items):
+            if isinstance(value, int_type):
+                position[stock] = {"amount": value}
+        position["cash"] = cash
 
         # If the stock price information is missing, the account value will not be calculated temporarily
         try:
-            self.position["now_account_value"] = self.calculate_value()
+            position["now_account_value"] = self.calculate_value()
         except KeyError:
             pass
 
